@@ -1,5 +1,6 @@
 [tool.ruff]
 required-version = ">=0.13.0"
+target-version = "py313"
 
 [tool.ruff.lint]
 select = [
@@ -41,10 +42,6 @@ ignore = [
   "D213",     # Multi-line docstring summary should start at the second line
   "D417",     # Missing argument descriptions in docstring
   "E501",     # line too long
-  "PLR0911",  # Too many return statements
-  "PLR0912",  # Too many branches
-  "PLR0913",  # Too many arguments to function call
-  "PLR0915",  # Too many statements
   "PT011",    # pytest.raises({exception}) is too broad
   "RUF001",   # String contains ambiguous unicode character
   "RUF002",   # Docstring contains ambiguous unicode character
@@ -58,7 +55,7 @@ ignore = [
 
 [tool.ruff.lint.isort]
 force-sort-within-sections = true
-known-first-party = ["homeassistant"]
+known-first-party = ["custom_components", "emulators", "tests"]
 combine-as-imports = true
 split-on-trailing-comma = false
 
@@ -72,12 +69,11 @@ mark-parentheses = false
 "tests".msg = "You should not import tests"
 
 [tool.ruff.lint.per-file-ignores]
-# Allow for scripts to write to stdout
-"script/*" = ["T20"]
+"emulators/*" = ["ALL"]
+"tests/*" = ["S101", "S105", "S106", "S107", "SLF001", "D100", "D101", "D102", "D103", "INP001", "TID251"]
 
-[tool.pyright]
-# Suppress false positives for SensorEntityDescription keyword arguments
-# These are valid arguments but type checker doesn't recognize them in frozen dataclass inheritance
-reportCallIssue = false
-reportArgumentType = false
-
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

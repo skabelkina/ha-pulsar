@@ -181,7 +181,9 @@ class WaterMeterTypeFEmulator(BaseEmulator):
             num_records = min(
                 24, int((date_end - date_start).total_seconds() / 3600) + 1
             )
-            increment = 0.5 if channel_mask == 0x01 else 0.0  # Volume increments, flow stays constant
+            increment = (
+                0.5 if channel_mask == 0x01 else 0.0
+            )  # Volume increments, flow stays constant
             for i in range(num_records):
                 value = base_value + (i * increment)
                 response.extend(self.encode_float32(value))
@@ -233,4 +235,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

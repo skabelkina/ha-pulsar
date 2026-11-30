@@ -1,547 +1,585 @@
-"""Config flow for Pulsar."""
+"""Config flow, reconfigure, and meter subentry flow for Pulsar Meters."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-import logging
+from collections.abc import Mapping
 from typing import Any
-import uuid
 
-import serial.tools.list_ports
+from homeassistant.config_entries import (
+    SOURCE_RECONFIGURE,
+    ConfigEntry,
+    ConfigEntryState,
+    ConfigFlow,
+    ConfigFlowResult,
+    ConfigSubentry,
+    ConfigSubentryData,
+    ConfigSubentryFlow,
+    SubentryFlowResult,
+)
+from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PORT
+from homeassistant.core import callback
+from homeassistant.helpers import config_validation as cv, selector
+import serialx
 import voluptuous as vol
 
-from homeassistant.helpers import selector
-from homeassistant import config_entries
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import callback
-from homeassistant.data_entry_flow import FlowHandler, FlowResult
-import homeassistant.helpers.config_validation as cv
-from homeassistant.helpers.event import async_call_later
-from homeassistant.util import dt as dt_util
-
-from .connector import Connector
 from .const import (
-    CONF_DEVICE_CONFIG,
-    CONF_DEVICE_OR_ADDRESS,
-    CONF_MANUAL_PATH,
-    CONF_NAME,
+    CONF_BAUDRATE,
+    CONF_CONNECTION_TYPE,
     CONF_SCAN_INTERVAL,
     CONF_SERIAL_ID,
+    CONF_SERIAL_PORT,
     CONF_TYPE,
-    DEFAULT_SCAN_INTERVAL,
+    CONNECTION_TYPE_SERIAL,
+    CONNECTION_TYPE_TCP,
+    DEFAULT_BAUDRATE,
+    DEFAULT_SCAN_INTERVAL_SECONDS,
+    DEFAULT_TCP_PORT,
     DOMAIN,
-    STEP_ADD_MENU,
-    STEP_CHANGE_PORT,
-    STEP_CHOOSE_SERIAL_PORT,
-    STEP_COMPLETE,
-    STEP_CONFIGURE_DEVICE,
-    STEP_CONFIGURE_MENU,
-    STEP_EDIT_DEVICE,
-    STEP_MANUAL_PORT_CONFIG,
-    STEP_SCAN_INTERVAL,
+    MAX_SCAN_INTERVAL_SECONDS,
+    MAX_SERIAL_ID,
+    MIN_SCAN_INTERVAL_SECONDS,
+    MIN_SERIAL_ID,
+    SUBENTRY_TYPE_METER,
+    SUPPORTED_BAUDRATES,
 )
-from .device_specs import DEVICE_TYPE_REGISTRY, DeviceType
-from .exceptions import PulsarConnectionError
-
-_LOGGER = logging.getLogger(__name__)
-
-SELECTED_DEVICE = "selected_device"
-
-DeviceConfigDict = dict[str, str | int]
-
-DEFAULT_SCAN_INTERVAL_SECONDS = int(DEFAULT_SCAN_INTERVAL.total_seconds())
+from .device_specs import DeviceType, get_device_metadata
+from .exceptions import PulsarConnectionError, PulsarError
+from .pulsardevice import PulsarDevice
+from .transport import PulsarTransport
 
 
-@dataclass
-class FlowState:
-    """Flow state data model."""
+async def _async_list_serial_ports() -> list[tuple[str, str]]:
+    """List local serial ports via serialx (preferring persistent by-id paths)."""
+    try:
+        discovered = await serialx.async_list_serial_ports()
+    except OSError:
+        return []
 
-    device_or_address: str | None = None
-    device_data: dict[str, DeviceConfigDict] = field(default_factory=dict)
-    title: str | None = None
-    scan_interval: int | None = None
-    selected_device_id: str | None = None
-    editing_mode: bool = False
+    ports: list[tuple[str, str]] = []
+    for port in discovered:
+        device = str(port.device)
+        details = port.manufacturer or port.product or "serial"
+        label = (
+            f"{device} ({details}, s/n: {port.serial_number})"
+            if port.serial_number
+            else f"{device} ({details})"
+        )
+        ports.append((device, label))
+    return ports
 
 
-def get_device_type_options() -> list[selector.SelectOptionDict]:
-    """Get device type options for dropdown with translation support."""
-    options = []
-    for device_type in DeviceType:
-        options.append(
-            selector.SelectOptionDict(
-                value=device_type.value,
-                label=device_type.value,
+def _serial_schema(
+    ports: list[tuple[str, str]],
+    *,
+    default_port: str | None = None,
+    default_baudrate: int = DEFAULT_BAUDRATE,
+    default_scan_interval: int = DEFAULT_SCAN_INTERVAL_SECONDS,
+) -> vol.Schema:
+    """Build schema for serial port configuration."""
+    port_field: Any = (
+        selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[
+                    selector.SelectOptionDict(value=dev, label=label)
+                    for dev, label in ports
+                ],
+                custom_value=True,
+                mode=selector.SelectSelectorMode.DROPDOWN,
             )
         )
-    return options
-
-
-def get_default_device_config() -> DeviceConfigDict:
-    """Get default device configuration."""
-    return {
-        CONF_NAME: "",
-        CONF_SERIAL_ID: "",
-        CONF_TYPE: next(iter(DeviceType)).value,
-    }
-
-
-def create_device_config_schema(
-    defaults: DeviceConfigDict | None = None,
-) -> vol.Schema:
-    """Create device config schema with device type options."""
-    if defaults is None:
-        defaults = get_default_device_config()
-
+        if ports
+        else cv.string
+    )
+    baud_selector = selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=[str(rate) for rate in SUPPORTED_BAUDRATES],
+            mode=selector.SelectSelectorMode.DROPDOWN,
+        )
+    )
+    port_key = (
+        vol.Required(CONF_SERIAL_PORT, default=default_port)
+        if default_port
+        else vol.Required(CONF_SERIAL_PORT)
+    )
     return vol.Schema(
         {
-            vol.Optional(CONF_NAME, default=defaults[CONF_NAME]): cv.string,
-            vol.Optional(
-                CONF_SERIAL_ID, default=defaults[CONF_SERIAL_ID]
-            ): cv.positive_int,
-            vol.Optional(CONF_TYPE, default=defaults[CONF_TYPE]): selector.SelectSelector(
+            port_key: port_field,
+            vol.Required(CONF_BAUDRATE, default=str(default_baudrate)): baud_selector,
+            vol.Required(CONF_SCAN_INTERVAL, default=default_scan_interval): vol.All(
+                vol.Coerce(int),
+                vol.Range(min=MIN_SCAN_INTERVAL_SECONDS, max=MAX_SCAN_INTERVAL_SECONDS),
+            ),
+        }
+    )
+
+
+def _tcp_schema(
+    *,
+    default_host: str | None = None,
+    default_port: int = DEFAULT_TCP_PORT,
+    default_scan_interval: int = DEFAULT_SCAN_INTERVAL_SECONDS,
+) -> vol.Schema:
+    """Build schema for TCP-to-RS485 gateway configuration."""
+    host_key = (
+        vol.Required(CONF_HOST, default=default_host)
+        if default_host
+        else vol.Required(CONF_HOST)
+    )
+    return vol.Schema(
+        {
+            host_key: cv.string,
+            vol.Required(CONF_PORT, default=default_port): vol.All(
+                vol.Coerce(int), vol.Range(min=1, max=65535)
+            ),
+            vol.Required(CONF_SCAN_INTERVAL, default=default_scan_interval): vol.All(
+                vol.Coerce(int),
+                vol.Range(min=MIN_SCAN_INTERVAL_SECONDS, max=MAX_SCAN_INTERVAL_SECONDS),
+            ),
+        }
+    )
+
+
+def _meter_schema(
+    *,
+    default_name: str | None = None,
+    default_type: str = DeviceType.WATER_TYPE_A.value,
+    default_serial_id: int | None = None,
+) -> vol.Schema:
+    """Build schema for adding or reconfiguring a Pulsar meter."""
+    name_key = (
+        vol.Required(CONF_NAME, default=default_name)
+        if default_name is not None
+        else vol.Required(CONF_NAME)
+    )
+    serial_key = (
+        vol.Required(CONF_SERIAL_ID, default=default_serial_id)
+        if default_serial_id is not None
+        else vol.Required(CONF_SERIAL_ID)
+    )
+    return vol.Schema(
+        {
+            name_key: cv.string,
+            vol.Required(CONF_TYPE, default=default_type): selector.SelectSelector(
                 selector.SelectSelectorConfig(
-                    options=get_device_type_options(),
+                    options=[device_type.value for device_type in DeviceType],
                     mode=selector.SelectSelectorMode.DROPDOWN,
                     translation_key="device_type",
                 )
             ),
-        }
-    )
-
-
-def create_scan_interval_schema(
-    default_interval: int = DEFAULT_SCAN_INTERVAL_SECONDS,
-) -> vol.Schema:
-    """Create scan interval schema."""
-    return vol.Schema(
-        {
-            vol.Required(CONF_SCAN_INTERVAL, default=default_interval): vol.All(
-                cv.positive_int, vol.Range(min=5, max=3600)
+            serial_key: selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=MIN_SERIAL_ID,
+                    max=MAX_SERIAL_ID,
+                    step=1,
+                    mode=selector.NumberSelectorMode.BOX,
+                )
             ),
         }
     )
 
 
-def test_connection(device_or_address: str) -> bool:
-    """Test connection to device (blocking - call from executor).
+def _validate_meter_fields(
+    user_input: Mapping[str, Any],
+) -> tuple[str, DeviceType, int, dict[str, str]]:
+    """Validate meter form input and return ``(name, device_type, serial_id, errors)``."""
+    errors: dict[str, str] = {}
+    name = str(user_input.get(CONF_NAME, "")).strip()
+    if not name:
+        errors[CONF_NAME] = "invalid_name"
 
-    Args:
-        device_or_address: Serial device path or IP address.
+    device_type = DeviceType(user_input[CONF_TYPE])
 
-    Returns:
-        True if connection successful.
-
-    Raises:
-        PulsarConnectionError: If connection fails.
-
-    """
-    connector = Connector(device_or_address, "test_connector")
+    raw_serial = user_input.get(CONF_SERIAL_ID)
     try:
-        return connector.test_connection()
-    finally:
-        connector.disconnect()
+        serial_id = int(raw_serial)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        serial_id = 0
+        errors[CONF_SERIAL_ID] = "invalid_serial_id"
+    else:
+        if not (MIN_SERIAL_ID <= serial_id <= MAX_SERIAL_ID):
+            errors[CONF_SERIAL_ID] = "invalid_serial_id"
 
+    return name, device_type, serial_id, errors
 
-class BaseFlow(FlowHandler):
-    """Base flow handler for Pulsar config flow."""
 
-    def __init__(self, config_entry: ConfigEntry | None = None) -> None:
-        """Initialize flow instance."""
-        super().__init__()
-        self._config_entry = config_entry
-        self._state = FlowState()
+class PulsarConfigFlow(ConfigFlow, domain=DOMAIN):
+    """Handle config flow and reconfigure flow for Pulsar Meters."""
 
-    def _find_device_by_name(self, name: str) -> tuple[str, DeviceConfigDict] | None:
-        """Find device by name.
-
-        Returns:
-            Tuple of (device_id, device_config) or None if not found.
-
-        """
-        for dev_id, dev_conf in self._state.device_data.items():
-            if dev_conf[CONF_NAME] == name:
-                return (dev_id, dev_conf)
-        return None
-
-    def _validate_device_config(
-        self, device_conf: DeviceConfigDict, exclude_device_id: str | None = None
-    ) -> dict[str, str]:
-        """Validate device configuration.
-
-        Args:
-            device_conf: Device configuration to validate.
-            exclude_device_id: Device ID to exclude from duplicate checks.
-
-        Returns:
-            Dictionary of validation errors (empty if valid).
-
-        """
-        errors: dict[str, str] = {}
-
-        for dev_id, existing_conf in self._state.device_data.items():
-            if exclude_device_id and dev_id == exclude_device_id:
-                continue
-
-            if existing_conf[CONF_SERIAL_ID] == device_conf[CONF_SERIAL_ID]:
-                errors["base"] = "address_already_configured"
-                break
-
-            if existing_conf[CONF_NAME] == device_conf[CONF_NAME]:
-                errors["base"] = "name_already_exists"
-                break
-
-        return errors
-
-    def _get_available_ports(self) -> list[Any]:
-        """Get list of available serial ports."""
-        return serial.tools.list_ports.comports()
-
-    def _format_port_display(self, port: Any) -> str:
-        """Format port for display in dropdown."""
-        port_str = f"{port.device}, s/n: {port.serial_number or 'n/a'}"
-        if port.manufacturer:
-            port_str += f" - {port.manufacturer}"
-        return port_str
-
-    def _format_port_title(self, port: Any) -> str:
-        """Format port for title display."""
-        title = f"{port.description}, s/n: {port.serial_number or 'n/a'}"
-        if port.manufacturer:
-            title += f" - {port.manufacturer}"
-        return title
-
-    def _build_entry_data(self) -> dict[str, Any]:
-        """Build config entry data from flow state.
-
-        Returns:
-            Dictionary containing device configuration data.
-
-        """
-        if self._state.title is None:
-            raise ValueError("Title is not set")
-        if self._state.device_or_address is None:
-            raise ValueError("Device or address is not set")
-        if len(self._state.device_data) == 0:
-            raise ValueError("No device data configured")
-
-        return {
-            CONF_DEVICE_OR_ADDRESS: self._state.device_or_address,
-            CONF_DEVICE_CONFIG: self._state.device_data,
-        }
-
-    def _get_scan_interval(self) -> int:
-        """Get scan interval from state or defaults."""
-        if self._state.scan_interval is not None:
-            return self._state.scan_interval
-
-        default = DEFAULT_SCAN_INTERVAL_SECONDS
-        if self._config_entry:
-            return int(self._config_entry.options.get(CONF_SCAN_INTERVAL, default))
-
-        return default
-
-    async def _async_create_or_update_entry(self) -> FlowResult:
-        """Create or update a config entry with the current flow state."""
-        data = self._build_entry_data()
-        scan_interval = self._get_scan_interval()
-
-        if self._config_entry is not None:
-            options = {
-                **self._config_entry.options,
-                CONF_SCAN_INTERVAL: scan_interval,
-                "CONF_UPD_DATE": dt_util.utcnow().isoformat(),
-            }
-
-            self.hass.config_entries.async_update_entry(
-                self._config_entry,
-                data=data,
-                options=options,
-                title=f"Pulsar ({self._state.device_or_address})",
-            )
-
-            return self.async_create_entry(title="", data={})
-
-        result = self.async_create_entry(
-            title=f"Pulsar ({self._state.device_or_address})", data=data
-        )
-
-        device_or_address = self._state.device_or_address
-
-        async def _update_entry_options(_now):
-            entries = self.hass.config_entries.async_entries(DOMAIN)
-            for entry in entries:
-                if entry.data.get(CONF_DEVICE_OR_ADDRESS) == device_or_address:
-                    self.hass.config_entries.async_update_entry(
-                        entry, options={CONF_SCAN_INTERVAL: scan_interval}
-                    )
-                    break
-
-        async_call_later(self.hass, 0, _update_entry_options)
-
-        return result
-
-    async def async_step_choose_serial_port(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Choose a serial port."""
-        ports = await self.hass.async_add_executor_job(self._get_available_ports)
-        list_of_ports = [self._format_port_display(p) for p in ports]
-
-        if not list_of_ports:
-            return await self.async_step_manual_port_config()
-
-        list_of_ports.append(CONF_MANUAL_PATH)
-
-        if user_input is not None:
-            user_selection = user_input[CONF_DEVICE_OR_ADDRESS]
-
-            if user_selection == CONF_MANUAL_PATH:
-                return await self.async_step_manual_port_config()
-
-            port_index = list_of_ports.index(user_selection)
-            port = ports[port_index]
-
-            self._state.device_or_address = port.device
-            self._state.title = self._format_port_title(port)
-
-            return await self.async_step_configure_device()
-
-        schema = vol.Schema(
-            {
-                vol.Required(CONF_DEVICE_OR_ADDRESS, default=CONF_MANUAL_PATH): vol.In(
-                    list_of_ports
-                )
-            }
-        )
-
-        return self.async_show_form(step_id=STEP_CHOOSE_SERIAL_PORT, data_schema=schema)
-
-    async def async_step_manual_port_config(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Enter port settings."""
-        errors: dict[str, str] = {}
-
-        if user_input is not None:
-            device_or_address = user_input[CONF_DEVICE_OR_ADDRESS]
-            self._state.device_or_address = device_or_address
-            self._state.title = device_or_address
-
-            try:
-                await self.hass.async_add_executor_job(
-                    test_connection, device_or_address
-                )
-            except PulsarConnectionError:
-                errors["base"] = "cannot_connect"
-            else:
-                self._state.scan_interval = user_input.get(
-                    CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_SECONDS
-                )
-                if len(self._state.device_data) > 0:
-                    return await self.async_step_add_menu()
-                return await self.async_step_configure_device()
-
-        current_interval = self._get_scan_interval()
-
-        schema = vol.Schema(
-            {
-                vol.Required(CONF_DEVICE_OR_ADDRESS): str,
-                vol.Required(CONF_SCAN_INTERVAL, default=current_interval): vol.All(
-                    cv.positive_int, vol.Range(min=5, max=3600)
-                ),
-            }
-        )
-
-        return self.async_show_form(
-            step_id=STEP_MANUAL_PORT_CONFIG,
-            data_schema=schema,
-            errors=errors,
-        )
-
-    def _get_device_config_defaults(self) -> tuple[DeviceConfigDict, dict[str, str]]:
-        """Get default device config and placeholders for form."""
-        if self._state.editing_mode and self._state.selected_device_id:
-            edit_dev_conf_id = self._state.selected_device_id
-            if edit_dev_conf_id in self._state.device_data:
-                defaults = self._state.device_data[edit_dev_conf_id].copy()
-                return defaults, {"for_device": f" for device `{defaults[CONF_NAME]}`"}
-
-        return get_default_device_config(), {"for_device": ""}
-
-    async def async_step_configure_device(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Add or edit device."""
-        errors: dict[str, str] = {}
-
-        if user_input is not None:
-            device_conf: DeviceConfigDict = {
-                CONF_NAME: user_input[CONF_NAME],
-                CONF_SERIAL_ID: user_input[CONF_SERIAL_ID],
-                CONF_TYPE: user_input[CONF_TYPE],
-            }
-
-            edit_dev_conf_id = (
-                self._state.selected_device_id
-                if self._state.editing_mode and self._state.selected_device_id
-                else None
-            )
-
-            if edit_dev_conf_id and edit_dev_conf_id not in self._state.device_data:
-                return self.async_abort(reason="device_not_found")
-
-            validation_errors = self._validate_device_config(
-                device_conf, exclude_device_id=edit_dev_conf_id
-            )
-            if validation_errors:
-                errors.update(validation_errors)
-            else:
-                if edit_dev_conf_id:
-                    self._state.device_data[edit_dev_conf_id] = device_conf
-                    self._state.editing_mode = False
-                    self._state.selected_device_id = None
-                else:
-                    new_dev_conf_id = uuid.uuid4().hex
-                    self._state.device_data[new_dev_conf_id] = device_conf
-                return await self.async_step_add_menu()
-
-        defaults, placeholders = self._get_device_config_defaults()
-        schema = create_device_config_schema(defaults)
-
-        return self.async_show_form(
-            step_id=STEP_CONFIGURE_DEVICE,
-            data_schema=schema,
-            errors=errors,
-            description_placeholders=placeholders,
-        )
-
-    async def async_step_complete(
-        self, _user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Complete the configuration flow."""
-        return await self._async_create_or_update_entry()
-
-    async def async_step_add_menu(
-        self, _user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Add device menu."""
-        options = [STEP_CONFIGURE_DEVICE, STEP_COMPLETE]
-
-        return self.async_show_menu(step_id=STEP_ADD_MENU, menu_options=options)
-
-
-class ConfigFlow(BaseFlow, config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[misc]
-    """Handle a config flow for Pulsar."""
-
-    VERSION = 1
-
-    def is_matching(self, other_flow: config_entries.ConfigFlow) -> bool:
-        """Check if this flow matches another flow."""
-        return False
-
-    @staticmethod
-    @callback
-    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlowHandler:
-        """Return the options flow."""
-        return OptionsFlowHandler(config_entry)
+    VERSION = 2
 
     def __init__(self) -> None:
-        """Initialize the config flow."""
-        super().__init__()
+        """Initialize config flow state."""
+        self._bus_data: dict[str, Any] = {}
+        self._bus_title: str = ""
+        self._bus_unique_id: str = ""
 
-    async def async_step_user(  # type: ignore[override]
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Handle the initial step."""
-        return await self.async_step_choose_serial_port()
+    @classmethod
+    @callback
+    def async_get_supported_subentry_types(
+        cls, config_entry: ConfigEntry
+    ) -> dict[str, type[ConfigSubentryFlow]]:
+        """Return subentry flows supported by Pulsar Meters."""
+        del config_entry
+        return {SUBENTRY_TYPE_METER: MeterSubentryFlowHandler}
 
-
-class OptionsFlowHandler(BaseFlow, config_entries.OptionsFlow):  # type: ignore[misc]
-    """Handle an options flow for Pulsar."""
-
-    def __init__(self, config_entry: ConfigEntry) -> None:
-        """Initialize the options flow."""
-        super().__init__(config_entry)
-        self._initialize_state_from_entry()
-
-    def _initialize_state_from_entry(self) -> None:
-        """Initialize flow state from config entry."""
-        if self._config_entry is None:
-            return
-        self._state.device_or_address = self._config_entry.data[CONF_DEVICE_OR_ADDRESS]
-        self._state.device_data = self._config_entry.data[CONF_DEVICE_CONFIG].copy()
-        self._state.title = self._config_entry.title
-        self._state.scan_interval = int(
-            self._config_entry.options.get(
-                CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_SECONDS
-            )
+    def _is_unique_id_taken_by_other(
+        self, unique_id: str, exclude_entry_id: str | None = None
+    ) -> bool:
+        """Return True if another config entry already uses ``unique_id``."""
+        return any(
+            entry.unique_id == unique_id and entry.entry_id != exclude_entry_id
+            for entry in self._async_current_entries()
         )
 
-    async def async_step_init(
-        self, _user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Handle the initial step."""
-        return await self.async_step_configure_menu()
-
-    async def async_step_configure_menu(
-        self, _user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Configure menu options."""
-        options = [
-            STEP_CONFIGURE_DEVICE,
-            STEP_EDIT_DEVICE,
-            STEP_CHANGE_PORT,
-            STEP_SCAN_INTERVAL,
-        ]
-
-        return self.async_show_menu(step_id=STEP_CONFIGURE_MENU, menu_options=options)
-
-    async def async_step_change_port(
-        self, _user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Handle change port."""
-        return await self.async_step_choose_serial_port()
-
-    async def async_step_edit_device(
+    async def async_step_user(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Handle editing a device."""
+    ) -> ConfigFlowResult:
+        """Choose serial port or TCP gateway connection."""
+        del user_input
+        return self.async_show_menu(
+            step_id="user",
+            menu_options=[CONNECTION_TYPE_SERIAL, CONNECTION_TYPE_TCP],
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Reconfigure an existing bus connection."""
+        del user_input
+        return self.async_show_menu(
+            step_id="user",
+            menu_options=[CONNECTION_TYPE_SERIAL, CONNECTION_TYPE_TCP],
+        )
+
+    async def async_step_serial(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Configure a local or proxy serial port connection."""
+        errors: dict[str, str] = {}
+        is_reconfigure = self.source == SOURCE_RECONFIGURE
+        reconfigure_entry = self._get_reconfigure_entry() if is_reconfigure else None
+
+        if user_input is not None:
+            serial_port = str(user_input[CONF_SERIAL_PORT]).strip()
+            baudrate = int(user_input[CONF_BAUDRATE])
+            scan_interval = int(user_input[CONF_SCAN_INTERVAL])
+
+            if not serial_port:
+                errors[CONF_SERIAL_PORT] = "invalid_serial_port"
+            else:
+                bus_data: dict[str, Any] = {
+                    CONF_CONNECTION_TYPE: CONNECTION_TYPE_SERIAL,
+                    CONF_SERIAL_PORT: serial_port,
+                    CONF_BAUDRATE: baudrate,
+                    CONF_SCAN_INTERVAL: scan_interval,
+                }
+                unique_id = f"serial:{serial_port}"
+
+                if is_reconfigure and reconfigure_entry is not None:
+                    if self._is_unique_id_taken_by_other(
+                        unique_id, exclude_entry_id=reconfigure_entry.entry_id
+                    ):
+                        return self.async_abort(reason="already_configured")
+                else:
+                    await self.async_set_unique_id(unique_id)
+                    self._abort_if_unique_id_configured()
+
+                transport = PulsarTransport.from_config(bus_data)
+                try:
+                    await transport.async_test_connection()
+                except PulsarConnectionError:
+                    errors["base"] = "cannot_connect"
+                finally:
+                    await transport.async_close()
+
+                if not errors:
+                    title = f"Pulsar ({serial_port})"
+                    if is_reconfigure and reconfigure_entry is not None:
+                        return self.async_update_reload_and_abort(
+                            reconfigure_entry,
+                            unique_id=unique_id,
+                            title=title,
+                            data=bus_data,
+                        )
+                    self._bus_data = bus_data
+                    self._bus_title = title
+                    self._bus_unique_id = unique_id
+                    return await self.async_step_meter()
+
+        ports = await _async_list_serial_ports()
+        defaults = reconfigure_entry.data if reconfigure_entry is not None else {}
+        return self.async_show_form(
+            step_id="serial",
+            data_schema=_serial_schema(
+                ports,
+                default_port=defaults.get(CONF_SERIAL_PORT),
+                default_baudrate=int(defaults.get(CONF_BAUDRATE, DEFAULT_BAUDRATE)),
+                default_scan_interval=int(
+                    defaults.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_SECONDS)
+                ),
+            ),
+            errors=errors,
+        )
+
+    async def async_step_tcp(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Configure a TCP-to-RS485 gateway connection."""
+        errors: dict[str, str] = {}
+        is_reconfigure = self.source == SOURCE_RECONFIGURE
+        reconfigure_entry = self._get_reconfigure_entry() if is_reconfigure else None
+
+        if user_input is not None:
+            host = str(user_input[CONF_HOST]).strip()
+            port = int(user_input[CONF_PORT])
+            scan_interval = int(user_input[CONF_SCAN_INTERVAL])
+
+            if not host:
+                errors[CONF_HOST] = "invalid_host"
+            else:
+                bus_data: dict[str, Any] = {
+                    CONF_CONNECTION_TYPE: CONNECTION_TYPE_TCP,
+                    CONF_HOST: host,
+                    CONF_PORT: port,
+                    CONF_SCAN_INTERVAL: scan_interval,
+                }
+                unique_id = f"tcp:{host.lower()}:{port}"
+
+                if is_reconfigure and reconfigure_entry is not None:
+                    if self._is_unique_id_taken_by_other(
+                        unique_id, exclude_entry_id=reconfigure_entry.entry_id
+                    ):
+                        return self.async_abort(reason="already_configured")
+                else:
+                    await self.async_set_unique_id(unique_id)
+                    self._abort_if_unique_id_configured()
+
+                transport = PulsarTransport.from_config(bus_data)
+                try:
+                    await transport.async_test_connection()
+                except PulsarConnectionError:
+                    errors["base"] = "cannot_connect"
+                finally:
+                    await transport.async_close()
+
+                if not errors:
+                    title = f"Pulsar ({host}:{port})"
+                    if is_reconfigure and reconfigure_entry is not None:
+                        return self.async_update_reload_and_abort(
+                            reconfigure_entry,
+                            unique_id=unique_id,
+                            title=title,
+                            data=bus_data,
+                        )
+                    self._bus_data = bus_data
+                    self._bus_title = title
+                    self._bus_unique_id = unique_id
+                    return await self.async_step_meter()
+
+        defaults = reconfigure_entry.data if reconfigure_entry is not None else {}
+        return self.async_show_form(
+            step_id="tcp",
+            data_schema=_tcp_schema(
+                default_host=defaults.get(CONF_HOST),
+                default_port=int(defaults.get(CONF_PORT, DEFAULT_TCP_PORT)),
+                default_scan_interval=int(
+                    defaults.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_SECONDS)
+                ),
+            ),
+            errors=errors,
+        )
+
+    async def async_step_meter(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Configure the initial Pulsar meter on this RS-485 bus."""
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            selected_device_name = user_input[SELECTED_DEVICE]
-            device_match = self._find_device_by_name(selected_device_name)
+            name, device_type, serial_id, errors = _validate_meter_fields(user_input)
+            if not errors:
+                metadata = get_device_metadata(device_type)
+                transport = PulsarTransport.from_config(self._bus_data)
+                device = PulsarDevice(
+                    transport=transport,
+                    metadata=metadata,
+                    name=name,
+                    serial_number=serial_id,
+                )
+                try:
+                    await device.async_probe()
+                except PulsarError:
+                    errors["base"] = "cannot_connect"
+                finally:
+                    await transport.async_close()
 
-            if device_match is None:
-                errors["base"] = "device_not_found"
-            else:
-                device_id, _ = device_match
-                self._state.selected_device_id = device_id
-                self._state.editing_mode = True
-                return await self.async_step_configure_device()
-
-        device_names = [
-            self._state.device_data[dev_id][CONF_NAME]
-            for dev_id in self._state.device_data
-        ]
-
-        schema = vol.Schema({vol.Required(SELECTED_DEVICE): vol.In(device_names)})
+            if not errors:
+                subentry = ConfigSubentryData(
+                    data={
+                        CONF_TYPE: device_type.value,
+                        CONF_SERIAL_ID: serial_id,
+                    },
+                    subentry_type=SUBENTRY_TYPE_METER,
+                    title=name,
+                    unique_id=str(serial_id),
+                )
+                return self.async_create_entry(
+                    title=self._bus_title,
+                    data=self._bus_data,
+                    subentries=[subentry],
+                )
 
         return self.async_show_form(
-            step_id=STEP_EDIT_DEVICE, data_schema=schema, errors=errors
+            step_id="meter",
+            data_schema=_meter_schema(
+                default_name=user_input.get(CONF_NAME) if user_input else None,
+                default_type=(
+                    user_input[CONF_TYPE]
+                    if user_input and CONF_TYPE in user_input
+                    else DeviceType.WATER_TYPE_A.value
+                ),
+                default_serial_id=(
+                    int(user_input[CONF_SERIAL_ID])
+                    if user_input and user_input.get(CONF_SERIAL_ID)
+                    else None
+                ),
+            ),
+            errors=errors,
         )
 
-    async def async_step_scan_interval(
+
+class MeterSubentryFlowHandler(ConfigSubentryFlow):
+    """Handle adding and reconfiguring Pulsar meters on an existing bus."""
+
+    def _check_duplicates(
+        self,
+        entry: ConfigEntry,
+        *,
+        name: str,
+        serial_id: int,
+        exclude_subentry_id: str | None = None,
+    ) -> dict[str, str]:
+        """Check for duplicate meter names or serial numbers on the same bus."""
+        for sub_id, sub in entry.subentries.items():
+            if sub.subentry_type != SUBENTRY_TYPE_METER:
+                continue
+            if exclude_subentry_id and sub_id == exclude_subentry_id:
+                continue
+            if int(sub.data[CONF_SERIAL_ID]) == serial_id:
+                return {"base": "address_already_configured"}
+            if sub.title == name:
+                return {"base": "name_already_exists"}
+        return {}
+
+    async def _async_validate_and_probe(
+        self,
+        entry: ConfigEntry,
+        user_input: Mapping[str, Any],
+        *,
+        exclude_subentry_id: str | None = None,
+    ) -> tuple[str, DeviceType, int, dict[str, str]]:
+        """Validate form input, check bus duplicates, and probe the meter."""
+        name, device_type, serial_id, errors = _validate_meter_fields(user_input)
+        if errors:
+            return name, device_type, serial_id, errors
+
+        dup_errors = self._check_duplicates(
+            entry,
+            name=name,
+            serial_id=serial_id,
+            exclude_subentry_id=exclude_subentry_id,
+        )
+        if dup_errors:
+            return name, device_type, serial_id, dup_errors
+
+        metadata = get_device_metadata(device_type)
+        device = PulsarDevice(
+            transport=entry.runtime_data.transport,
+            metadata=metadata,
+            name=name,
+            serial_number=serial_id,
+        )
+        try:
+            await device.async_probe()
+        except PulsarError:
+            return name, device_type, serial_id, {"base": "cannot_connect"}
+
+        return name, device_type, serial_id, {}
+
+    async def async_step_user(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Handle scan interval configuration."""
+    ) -> SubentryFlowResult:
+        """Add a new Pulsar meter subentry to the RS-485 bus."""
+        entry = self._get_entry()
+        if entry.state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="entry_not_loaded")
+
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(
-                title="", data={CONF_SCAN_INTERVAL: user_input[CONF_SCAN_INTERVAL]}
+            name, device_type, serial_id, errors = await self._async_validate_and_probe(
+                entry, user_input
             )
+            if not errors:
+                return self.async_create_entry(
+                    title=name,
+                    data={
+                        CONF_TYPE: device_type.value,
+                        CONF_SERIAL_ID: serial_id,
+                    },
+                    unique_id=str(serial_id),
+                )
 
-        current_interval = self._get_scan_interval()
-        schema = create_scan_interval_schema(current_interval)
+        return self.async_show_form(
+            step_id="user",
+            data_schema=_meter_schema(
+                default_name=user_input.get(CONF_NAME) if user_input else None,
+                default_type=(
+                    user_input[CONF_TYPE]
+                    if user_input and CONF_TYPE in user_input
+                    else DeviceType.WATER_TYPE_A.value
+                ),
+                default_serial_id=(
+                    int(user_input[CONF_SERIAL_ID])
+                    if user_input and user_input.get(CONF_SERIAL_ID)
+                    else None
+                ),
+            ),
+            errors=errors,
+        )
 
-        return self.async_show_form(step_id=STEP_SCAN_INTERVAL, data_schema=schema)
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Reconfigure an existing Pulsar meter subentry."""
+        entry = self._get_entry()
+        if entry.state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="entry_not_loaded")
+
+        subentry: ConfigSubentry = self._get_reconfigure_subentry()
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            name, device_type, serial_id, errors = await self._async_validate_and_probe(
+                entry, user_input, exclude_subentry_id=subentry.subentry_id
+            )
+            if not errors:
+                return self.async_update_and_abort(
+                    entry,
+                    subentry,
+                    unique_id=str(serial_id),
+                    title=name,
+                    data={
+                        CONF_TYPE: device_type.value,
+                        CONF_SERIAL_ID: serial_id,
+                    },
+                )
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=_meter_schema(
+                default_name=subentry.title,
+                default_type=str(subentry.data[CONF_TYPE]),
+                default_serial_id=int(subentry.data[CONF_SERIAL_ID]),
+            ),
+            errors=errors,
+        )

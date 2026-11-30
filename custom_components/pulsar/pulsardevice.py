@@ -1,4 +1,4 @@
-"""Represent Pulsar device."""
+"""Async PulsarM protocol device client."""
 
 from __future__ import annotations
 
@@ -6,72 +6,58 @@ import datetime
 import logging
 import math
 import struct
+from typing import Any
 
-from .connector import Connector
+from homeassistant.util import dt as dt_util
+
 from .const import (
     ADDR_SIZE,
     CRC_SIZE,
+    EPSILON,
+    ERROR_MESSAGES,
+    ERROR_RESPONSE_FUNC_CODE,
     FUNC_SIZE,
+    FUNCTION_READ_CHANNELS,
     ID_SIZE,
     LEN_SIZE,
     MAX_REQUEST_ID,
     SERVICE_SIZE,
-    EPSILON,
     UNAVAILABLE_FLOAT_MARKER,
-    FUNCTION_READ_CHANNELS,
-    ERROR_MESSAGES,
-    ERROR_RESPONSE_FUNC_CODE,
 )
 from .device_specs import DataSpec, DevicePropertySpec, DeviceTypeMetadata
 from .exceptions import (
     PulsarAddressError,
+    PulsarConnectionError,
     PulsarCRCError,
     PulsarDataError,
     PulsarFrameError,
     PulsarProtocolError,
     PulsarRequestIdError,
 )
+from .transport import PulsarTransport
 
 _LOGGER = logging.getLogger(__name__)
 
 
 class PulsarDevice:
-    """Base class for Pulsar devices."""
+    """Async PulsarM protocol client for a single Pulsar meter."""
 
     def __init__(
         self,
-        connector: Connector,
+        transport: PulsarTransport,
         metadata: DeviceTypeMetadata,
         name: str,
         serial_number: int,
     ) -> None:
-        """Initialize Pulsar device.
-
-        Args:
-            connector: Serial connector instance.
-            metadata: Device type metadata.
-            name: Device name.
-            serial_number: Device serial number (used as RS485 address).
-
-        """
-        self._connector = connector
+        """Initialize Pulsar device."""
+        self._transport = transport
         self._metadata = metadata
         self._name = name
         self._serial_number = serial_number
         self._request_id = 0
 
     def calculate_crc16(self, buf: bytearray | bytes, size: int, offset: int) -> int:
-        """Calculate CRC-16-ModBus checksum.
-
-        Args:
-            buf: Buffer to calculate CRC for.
-            size: Size of data to process.
-            offset: Starting offset in buffer.
-
-        Returns:
-            CRC-16 value.
-
-        """
+        """Calculate CRC-16-ModBus checksum."""
         poly = 0xA001
         crc = 0xFFFF
         for i in range(size):
@@ -86,43 +72,19 @@ class PulsarDevice:
     def write_bcd(
         self, val: int, buf: bytearray, size: int, offset: int, big_endian: bool
     ) -> bytearray:
-        """Write integer as BCD to buffer.
-
-        Args:
-            val: Integer value to encode.
-            buf: Target buffer.
-            size: Number of bytes to write.
-            offset: Starting offset in buffer.
-            big_endian: True for big-endian, False for little-endian.
-
-        Returns:
-            Modified buffer.
-
-        """
+        """Write integer as BCD to buffer."""
         for i in range(size):
             byte_val = int(val % 10)
-            val = int(val / 10)
+            val //= 10
             byte_val |= int(val % 10) << 4
-            val = int(val / 10)
+            val //= 10
             buf[size - i - 1 + offset if big_endian else i + offset] = byte_val
         return buf
 
     def write_hex(
         self, val: int, buf: bytearray, size: int, offset: int, big_endian: bool
     ) -> bytearray:
-        """Write integer as hex to buffer.
-
-        Args:
-            val: Integer value to encode.
-            buf: Target buffer.
-            size: Number of bytes to write.
-            offset: Starting offset in buffer.
-            big_endian: True for big-endian, False for little-endian.
-
-        Returns:
-            Modified buffer.
-
-        """
+        """Write integer as hex bytes to buffer."""
         for i in range(size):
             buf[size - i - 1 + offset if big_endian else i + offset] = val & 0xFF
             val >>= 8
@@ -131,18 +93,7 @@ class PulsarDevice:
     def read_bcd(
         self, buf: bytearray | bytes, size: int, offset: int, big_endian: bool
     ) -> int:
-        """Read BCD integer from buffer.
-
-        Args:
-            buf: Source buffer.
-            size: Number of bytes to read.
-            offset: Starting offset in buffer.
-            big_endian: True for big-endian, False for little-endian.
-
-        Returns:
-            Decoded integer value.
-
-        """
+        """Read BCD integer from buffer."""
         res = 0
         for i in range(size):
             res *= 100
@@ -154,18 +105,7 @@ class PulsarDevice:
     def read_int_from_hex(
         self, buf: bytearray | bytes, size: int, offset: int, big_endian: bool
     ) -> int:
-        """Read integer from hex buffer.
-
-        Args:
-            buf: Source buffer.
-            size: Number of bytes to read.
-            offset: Starting offset in buffer.
-            big_endian: True for big-endian, False for little-endian.
-
-        Returns:
-            Decoded integer value.
-
-        """
+        """Read integer from hex buffer."""
         res = 0
         for i in range(size):
             res <<= 8
@@ -175,26 +115,8 @@ class PulsarDevice:
     def read_float_from_hex(
         self, buf: bytearray | bytes, size: int, offset: int, big_endian: bool
     ) -> float | None:
-        """Read float from hex buffer.
-
-        Args:
-            buf: Source buffer.
-            size: Number of bytes to read.
-            offset: Starting offset in buffer.
-            big_endian: True for big-endian, False for little-endian.
-
-        Returns:
-            Decoded float value or None.
-
-        Raises:
-            PulsarDataError: If size is unsupported.
-
-        """
-        if big_endian:
-            format_str = ">"
-        else:
-            format_str = "<"
-
+        """Read IEEE-754 float from buffer."""
+        format_str = ">" if big_endian else "<"
         if size == 4:
             format_str += "f"
         elif size == 8:
@@ -207,94 +129,36 @@ class PulsarDevice:
         val = struct.unpack(format_str, buf[offset : size + offset])
         return val[0] if val else None
 
-    def send_request(self, message: bytes, response_size: int) -> bytes:
-        """Send request and receive response.
-
-        Args:
-            message: Request message.
-            response_size: Expected response size.
-
-        Returns:
-            Response bytes.
-
-        Raises:
-            PulsarFrameError: If response validation fails.
-
-        """
-        addr = self.read_bcd(message, ADDR_SIZE, 0, True)
-        request_id = self.read_int_from_hex(
-            message, ID_SIZE, len(message) - ID_SIZE - CRC_SIZE, False
-        )
-        expected_response_size = response_size
-
-        response = self._connector.send(message, response_size)
-        
-        if len(response) >= 5 and response[4] == ERROR_RESPONSE_FUNC_CODE:
-            return response
-    
-        self.check_response(response, expected_response_size, addr, request_id)
-
-        return response
-
-
-    def send_payload(
-        self,
-        payload: bytes,
-        function: bytes,
-        addr: int,
-        request_id: int,
-        expected_payload_size: int,
+    def prepare_request(
+        self, payload: bytes, function: bytes, addr: int, request_id: int
     ) -> bytes:
-        """Send payload and receive response payload.
+        """Build a complete PulsarM request frame."""
+        if len(function) != 1:
+            raise PulsarProtocolError(
+                f"Function code must be 1 byte, got {len(function)}"
+            )
 
-        Args:
-            payload: Request payload.
-            function: Function code.
-            addr: Device address.
-            request_id: Request ID.
-            expected_payload_size: Expected payload size in response.
+        payload_size = len(payload)
+        request_size = payload_size + SERVICE_SIZE
+        request = bytearray(request_size)
 
-        Returns:
-            Response payload bytes.
+        self.write_bcd(addr, request, ADDR_SIZE, 0, True)
+        request[4] = function[0]
+        request[5] = request_size
 
-        Raises:
-            PulsarProtocolError: If request preparation fails.
-            PulsarFrameError: If response validation fails.
+        offset = ADDR_SIZE + FUNC_SIZE + LEN_SIZE
+        request[offset : offset + payload_size] = payload
 
-        """
-        request = self.prepare_request(payload, function, addr, request_id)
-        response = self.send_request(request, expected_payload_size + SERVICE_SIZE)
-        
-        if len(response) >= 5 and response[4] == ERROR_RESPONSE_FUNC_CODE:
-            error_code = response[6] if len(response) > 6 else 0
-            error_msg = ERROR_MESSAGES.get(error_code, f"Unknown error code: 0x{error_code:02X}")
-            raise PulsarProtocolError(f"Device returned error: {error_msg}")
-        
-        start_ind = ADDR_SIZE + FUNC_SIZE + LEN_SIZE
-        end_ind = 0 - ID_SIZE - CRC_SIZE
-        return response[start_ind:end_ind]
+        self.write_hex(request_id, request, ID_SIZE, request_size - 4, False)
+        crc = self.calculate_crc16(request, request_size - CRC_SIZE, 0)
+        self.write_hex(crc, request, CRC_SIZE, request_size - CRC_SIZE, False)
+
+        return bytes(request)
 
     def check_response(
         self, response: bytes, expected_response_size: int, addr: int, request_id: int
     ) -> bool:
-        """Validate response frame.
-
-        Args:
-            response: Response bytes from device.
-            expected_response_size: Expected size of response.
-            addr: Expected device address.
-            request_id: Expected request ID.
-
-        Returns:
-            True if response is valid.
-
-        Raises:
-            PulsarFrameError: If frame is too short or wrong size.
-            PulsarCRCError: If CRC check fails.
-            PulsarAddressError: If address mismatch.
-            PulsarRequestIdError: If request ID mismatch.
-
-        """
+        """Validate response frame geometry, CRC, address, and request ID."""
         response_size = len(response)
 
         if response_size < SERVICE_SIZE:
@@ -310,7 +174,6 @@ class PulsarDevice:
                 f"Frame length mismatch: {expected_response_size} != {response[5]}"
             )
 
-        # check crc16
         response_crc = self.read_int_from_hex(
             response, CRC_SIZE, response_size - CRC_SIZE, False
         )
@@ -320,12 +183,10 @@ class PulsarDevice:
                 f"CRC mismatch: {response_crc:04X} != {calc_response_crc:04X}"
             )
 
-        # check address
         response_addr = self.read_bcd(response, ADDR_SIZE, 0, True)
         if response_addr != addr:
             raise PulsarAddressError(f"Address mismatch: {response_addr} != {addr}")
 
-        # check request id
         response_request_id = self.read_int_from_hex(
             response, ID_SIZE, response_size - ID_SIZE - CRC_SIZE, False
         )
@@ -336,166 +197,232 @@ class PulsarDevice:
 
         return True
 
-    def prepare_request(
-        self, payload: bytes, function: bytes, addr: int, request_id: int
+    async def async_send_request(self, message: bytes, response_size: int) -> bytes:
+        """Send request over transport and validate response frame."""
+        addr = self.read_bcd(message, ADDR_SIZE, 0, True)
+        request_id = self.read_int_from_hex(
+            message, ID_SIZE, len(message) - ID_SIZE - CRC_SIZE, False
+        )
+
+        response = await self._transport.async_send(message, response_size)
+
+        if len(response) >= 5 and response[4] == ERROR_RESPONSE_FUNC_CODE:
+            return response
+
+        self.check_response(response, response_size, addr, request_id)
+        return response
+
+    async def async_send_payload(
+        self,
+        payload: bytes,
+        function: bytes,
+        addr: int,
+        request_id: int,
+        expected_payload_size: int,
     ) -> bytes:
-        """Prepare request frame.
+        """Send payload and return validated response payload bytes."""
+        request = self.prepare_request(payload, function, addr, request_id)
+        response = await self.async_send_request(
+            request, expected_payload_size + SERVICE_SIZE
+        )
 
-        Args:
-            payload: Request payload.
-            function: Function code (1 byte).
-            addr: Device address.
-            request_id: Request ID.
-
-        Returns:
-            Complete request frame.
-
-        Raises:
-            PulsarProtocolError: If function code is invalid.
-
-        """
-        if len(function) != 1:
-            raise PulsarProtocolError(
-                f"Function code must be 1 byte, got {len(function)}"
+        if len(response) >= 5 and response[4] == ERROR_RESPONSE_FUNC_CODE:
+            error_code = response[6] if len(response) > 6 else 0
+            error_msg = ERROR_MESSAGES.get(
+                error_code, f"Unknown error code: 0x{error_code:02X}"
             )
+            raise PulsarProtocolError(f"Device returned error: {error_msg}")
 
-        payload_size = len(payload)
-        request_size = payload_size + SERVICE_SIZE
-
-        request = bytearray(request_size)
-
-        self.write_bcd(addr, request, 4, 0, True)
-
-        # function and size
-        request[4] = function[0]
-        request[5] = request_size
-
-        # payload
-        offset = ADDR_SIZE + FUNC_SIZE + LEN_SIZE
-        request[offset : offset + payload_size] = payload
-
-        # request ID
-        self.write_hex(request_id, request, 2, request_size - 4, False)
-
-        # CRC16
-        crc = self.calculate_crc16(request, request_size - 2, 0)
-        self.write_hex(crc, request, 2, request_size - 2, False)
-
-        return bytes(request)
+        start_ind = ADDR_SIZE + FUNC_SIZE + LEN_SIZE
+        end_ind = -ID_SIZE - CRC_SIZE
+        return response[start_ind:end_ind]
 
     @property
     def name(self) -> str:
-        """Return device name.
-
-        Returns:
-            Device name.
-
-        """
+        """Return configured meter name."""
         return self._name
 
     @property
     def metadata(self) -> DeviceTypeMetadata:
-        """Return device metadata.
-
-        Returns:
-            Device type metadata.
-
-        """
+        """Return device type metadata."""
         return self._metadata
 
     @property
     def serial_number(self) -> int:
-        """Return device serial number.
-
-        Returns:
-            Device serial number.
-
-        """
+        """Return device serial number (RS-485 address)."""
         return self._serial_number
 
     def next_request_id(self) -> int:
-        """Get next request ID with wraparound."""
+        """Return next request ID with 16-bit wraparound."""
         self._request_id += 1
         if self._request_id > MAX_REQUEST_ID:
             self._request_id = 0
         return self._request_id
 
-    def read_data(
+    async def _async_read_spec(
         self, spec: DataSpec | DevicePropertySpec
     ) -> int | float | str | datetime.datetime | None:
-        """Read data value from channel, parameter, or device property.
-
-        Args:
-            spec: Data or property specification.
-
-        Returns:
-            Data value or None if unavailable.
-
-        """
+        """Read a single data or property spec (caller must hold transport session)."""
         if spec.payload_size == 0:
-            payload = bytes(0)
+            payload = b""
         else:
-            payload = bytearray(spec.payload_size)
-            self.write_hex(spec.address, payload, spec.payload_size, 0, False)
-            payload = bytes(payload)
+            buf = bytearray(spec.payload_size)
+            self.write_hex(spec.address, buf, spec.payload_size, 0, False)
+            payload = bytes(buf)
+
         function = bytes([spec.function_code])
+        response_payload = await self.async_send_payload(
+            payload,
+            function,
+            self._serial_number,
+            self.next_request_id(),
+            spec.response_size,
+        )
+        value = self._parse_response(response_payload, spec.data_type, spec)
+        if spec.data_type == "datetime":
+            return value
 
+        scale_factor = getattr(spec, "scale_factor", 1.0)
+        return self._apply_scale_factor(value, scale_factor)
+
+    async def async_read_data(
+        self, spec: DataSpec | DevicePropertySpec
+    ) -> int | float | str | datetime.datetime | None:
+        """Read a single channel/parameter spec, logging non-fatal protocol errors."""
+        data_type_label = (
+            "channel" if spec.function_code == FUNCTION_READ_CHANNELS else "parameter"
+        )
         try:
-            response_payload = self.send_payload(
-                payload,
-                function,
-                self._serial_number,
-                self.next_request_id(),
-                spec.response_size,
-            )
-            value = self._parse_response(response_payload, spec.data_type, spec)
-            if spec.data_type == "datetime":
-                return value
-
-            scale_factor = getattr(spec, "scale_factor", 1.0)
-            return self._apply_scale_factor(value, scale_factor)
-        except PulsarProtocolError as err:
-            if spec.function_code == FUNCTION_READ_CHANNELS:
-                data_type = "channel"
-            else:
-                data_type = "parameter"
-            _LOGGER.warning(
-                "Device %s (%s) returned error for %s %s (0x%04X): %s",
-                self._name,
-                self._metadata.model_name,
-                data_type,
-                spec.key,
-                spec.address,
-                err,
-            )
-            return None
-        except (
-            ConnectionError,
-            TimeoutError,
-            OSError,
-            PulsarFrameError,
-        ) as err:
-            if spec.function_code == FUNCTION_READ_CHANNELS:
-                data_type = "channel"
-            else:
-                data_type = "parameter"
+            return await self._async_read_spec(spec)
+        except PulsarFrameError as err:
             _LOGGER.warning(
                 "Device %s (%s) failed to read %s %s (addr: 0x%04X, func: 0x%02X): %s",
                 self._name,
                 self._metadata.model_name,
-                data_type,
+                data_type_label,
                 spec.key,
                 spec.address,
                 spec.function_code,
                 err,
             )
             return None
+        except PulsarProtocolError as err:
+            _LOGGER.warning(
+                "Device %s (%s) returned error for %s %s (0x%04X): %s",
+                self._name,
+                self._metadata.model_name,
+                data_type_label,
+                spec.key,
+                spec.address,
+                err,
+            )
+            return None
+
+    async def async_read_properties(self) -> dict[str, Any]:
+        """Read static device properties (firmware/hardware versions) once."""
+        properties: dict[str, Any] = {}
+        async with self._transport.session():
+            for property_spec in self._metadata.property_specs:
+                value = await self.async_read_data(property_spec)
+                if value is not None:
+                    properties[property_spec.key] = value
+
+        if self._metadata.property_parser:
+            properties.update(self._metadata.property_parser(properties))
+        return properties
+
+    async def async_poll(self) -> dict[str, Any]:
+        """Poll all configured sensor specs for this meter atomically on the bus."""
+        results: dict[str, Any] = {}
+        frame_errors = 0
+        responded = False
+
+        async with self._transport.session():
+            for data_spec in self._metadata.data_specs:
+                data_type_label = (
+                    "channel"
+                    if data_spec.function_code == FUNCTION_READ_CHANNELS
+                    else "parameter"
+                )
+                try:
+                    value = await self._async_read_spec(data_spec)
+                except PulsarFrameError as err:
+                    frame_errors += 1
+                    _LOGGER.warning(
+                        "Device %s (%s) failed to read %s %s (addr: 0x%04X, func: 0x%02X): %s",
+                        self._name,
+                        self._metadata.model_name,
+                        data_type_label,
+                        data_spec.key,
+                        data_spec.address,
+                        data_spec.function_code,
+                        err,
+                    )
+                except PulsarProtocolError as err:
+                    # A valid error frame proves the meter is reachable on the bus.
+                    responded = True
+                    _LOGGER.warning(
+                        "Device %s (%s) returned error for %s %s (0x%04X): %s",
+                        self._name,
+                        self._metadata.model_name,
+                        data_type_label,
+                        data_spec.key,
+                        data_spec.address,
+                        err,
+                    )
+                else:
+                    responded = True
+                    if value is not None:
+                        results[data_spec.key] = value
+
+        if not responded and frame_errors > 0:
+            raise PulsarConnectionError(
+                f"No valid response from meter {self._name} "
+                f"(address {self._serial_number})"
+            )
+
+        return results
+
+    async def async_probe(self) -> dict[str, Any]:
+        """Verify that this meter responds on the bus and return properties if available."""
+        async with self._transport.session():
+            # Try first data spec or property spec to confirm meter is reachable.
+            probe_specs: list[DataSpec | DevicePropertySpec] = [
+                *self._metadata.property_specs,
+                *self._metadata.data_specs[:1],
+            ]
+            last_err: Exception | None = None
+            properties: dict[str, Any] = {}
+            responded = False
+            for spec in probe_specs:
+                try:
+                    value = await self._async_read_spec(spec)
+                except PulsarFrameError as err:
+                    last_err = err
+                    continue
+                except PulsarProtocolError:
+                    responded = True
+                    continue
+                else:
+                    responded = True
+                    if isinstance(spec, DevicePropertySpec) and value is not None:
+                        properties[spec.key] = value
+                    break
+
+            if not responded:
+                raise PulsarConnectionError(
+                    f"Meter {self._name} (address {self._serial_number}) did not respond"
+                    + (f": {last_err}" if last_err else "")
+                )
+
+        if self._metadata.property_parser and properties:
+            properties.update(self._metadata.property_parser(properties))
+        return properties
 
     def _is_unavailable_float(
         self, value: float, spec: DataSpec | DevicePropertySpec
     ) -> bool:
-        """Check if float value indicates unavailable data"""
-        
+        """Check if a float value indicates unavailable sensor data."""
         if not math.isfinite(value):
             _LOGGER.warning(
                 "Device %s (%s) sensor %s returned non-finite value (NaN/Inf), treating as unavailable",
@@ -504,109 +431,89 @@ class PulsarDevice:
                 spec.key,
             )
             return True
-        
+
         if abs(abs(value) - UNAVAILABLE_FLOAT_MARKER) < EPSILON:
             _LOGGER.warning(
                 "Device %s (%s) sensor %s returned special float value %f indicating unavailable data",
                 self._name,
                 self._metadata.model_name,
                 spec.key,
-                value
+                value,
             )
             return True
         return False
-        
+
+    def _parse_int_response(self, payload: bytes, data_type: str) -> int | None:
+        """Parse integer data types from response payload."""
+        if data_type == "int32":
+            return self._convert_to_signed(
+                self.read_int_from_hex(payload, 4, 0, False), 32
+            )
+        if data_type == "uint32":
+            return self.read_int_from_hex(payload, 4, 0, False)
+        if data_type == "uint64":
+            return self.read_int_from_hex(payload, 8, 0, False)
+        if data_type == "uint16":
+            return self.read_int_from_hex(payload, 2, 0, False)
+        if data_type == "uint8":
+            return payload[0]
+        if data_type == "int8":
+            return self._convert_to_signed(payload[0], 8)
+        return None
+
     def _parse_response(
-        self, response_payload: bytes, data_type: str, spec: DataSpec | DevicePropertySpec
+        self,
+        response_payload: bytes,
+        data_type: str,
+        spec: DataSpec | DevicePropertySpec,
     ) -> int | float | str | datetime.datetime | None:
-        """Parse response payload based on data type.
-
-        Args:
-            response_payload: Response payload bytes.
-            data_type: Data type identifier.
-
-        Returns:
-            Parsed value or None if type is unsupported.
-            
-        Note:
-            For float32, special values like -999.0 and 999.0
-            are treated as "unavailable" and return None.
-        """
-        
+        """Parse response payload based on data type."""
         if data_type == "float32":
             value = self.read_float_from_hex(response_payload, 4, 0, False)
             if value is None or self._is_unavailable_float(value, spec):
                 return None
             return value
-        if data_type == "int32":
-            value = self.read_int_from_hex(response_payload, 4, 0, False)
-            return self._convert_to_signed(value, 32)    
-        if data_type == "uint32":
-            return self.read_int_from_hex(response_payload, 4, 0, False)
-        if data_type == "uint64":
-            return self.read_int_from_hex(response_payload, 8, 0, False)
-        if data_type == "uint8":
-            return response_payload[0]
-        if data_type == "int8":
-            value = response_payload[0]
-            return self._convert_to_signed(value, 8)
-        if data_type == "uint16":
-            return self.read_int_from_hex(response_payload, 2, 0, False)
         if data_type == "string":
             return response_payload.decode("ascii", errors="ignore").rstrip("\x00")
         if data_type == "datetime":
             return self._parse_datetime(response_payload)
-        return None
-        
-    def _parse_datetime(self, response_payload: bytes) -> datetime.datetime:
-        """Parse datetime from response payload.
+        return self._parse_int_response(response_payload, data_type)
 
-        Args:
-            response_payload: 6 bytes representing datetime (YEAR, MONTH, DAY, HOUR, MINUTE, SECOND).
-
-        Returns:
-            Datetime object (timezone-naive, as device doesn't specify timezone).
-
-        """
+    def _parse_datetime(self, response_payload: bytes) -> datetime.datetime | None:
+        """Parse 6-byte device datetime (Y, M, D, H, M, S) in HA's local timezone."""
         year, month, day, hour, minute, seconds = struct.unpack("6B", response_payload)
-        return datetime.datetime(  # noqa: DTZ001
-            2000 + year,
-            month,
-            day,
-            hour,
-            minute,
-            seconds,
-        )
+        try:
+            return datetime.datetime(
+                2000 + year,
+                month,
+                day,
+                hour,
+                minute,
+                seconds,
+                tzinfo=dt_util.get_default_time_zone(),
+            )
+        except ValueError:
+            _LOGGER.warning(
+                "Device %s (%s) returned invalid datetime bytes: %s",
+                self._name,
+                self._metadata.model_name,
+                response_payload.hex(" "),
+            )
+            return None
 
     def _convert_to_signed(self, value: int, bit_width: int) -> int:
-        """Convert unsigned integer to signed.
-
-        Args:
-            value: Unsigned integer value.
-            bit_width: Bit width (8, 16, 32, etc.).
-
-        Returns:
-            Signed integer value.
-
-        """
+        """Convert unsigned integer to signed two's complement."""
         sign_bit = 1 << (bit_width - 1)
         if value & sign_bit:
             return value - (1 << bit_width)
         return value
 
     def _apply_scale_factor(
-        self, value: int | float | str | None, scale_factor: float
-    ) -> int | float | str | None:
-        """Apply scale factor to numeric value.
-
-        Args:
-            value: Parsed value from device.
-            scale_factor: Scale factor to apply.
-
-        Returns:
-            Scaled value or original value if scaling not applicable.
-
-        """
+        self,
+        value: int | float | str | datetime.datetime | None,
+        scale_factor: float,
+    ) -> int | float | str | datetime.datetime | None:
+        """Apply scale factor to numeric value."""
         if (
             value is not None
             and scale_factor != 1.0

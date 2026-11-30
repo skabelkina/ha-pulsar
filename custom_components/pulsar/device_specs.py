@@ -9,7 +9,6 @@ from typing import Any, Literal
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 from homeassistant.const import (
-    SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     EntityCategory,
     UnitOfElectricPotential,
     UnitOfEnergy,
@@ -23,8 +22,8 @@ from homeassistant.const import (
 
 from .const import (
     FUNCTION_READ_CHANNELS,
-    FUNCTION_READ_SYSTEM_TIME,
     FUNCTION_READ_PARAMETERS,
+    FUNCTION_READ_SYSTEM_TIME,
 )
 
 
@@ -53,7 +52,7 @@ class DataSpec:
     unit: str | None
     translation_key: str | None = None
     entity_category: EntityCategory | None = None
-    icon: str | None = None
+    enabled_default: bool = True
     read_only: bool = True
     scale_factor: float = 1.0
     device_class: SensorDeviceClass | None = None
@@ -83,7 +82,7 @@ class DataSpec:
 
 @dataclass(frozen=True)
 class DevicePropertySpec:
-    """Specification for device properties (firmware version, etc.)."""
+    """Specification for static device properties (firmware version, etc.)."""
 
     address: int
     function_code: int
@@ -119,7 +118,7 @@ def parse_firmware_info(properties: dict[str, Any]) -> dict[str, Any]:
 class DeviceTypeMetadata:
     """Complete device type specification."""
 
-    type_id: str
+    type_id: DeviceType
     model_name: str
     data_specs: tuple[DataSpec, ...]
     property_specs: tuple[DevicePropertySpec, ...] = ()
@@ -139,10 +138,11 @@ def battery_voltage_sensor(
         data_type=data_type,
         unit=UnitOfElectricPotential.VOLT,
         translation_key="battery_voltage",
+        entity_category=EntityCategory.DIAGNOSTIC,
         scale_factor=scale_factor,
         device_class=SensorDeviceClass.VOLTAGE,
         state_class=SensorStateClass.MEASUREMENT,
-        display_precision=1,
+        display_precision=2,
     )
 
 
@@ -152,6 +152,8 @@ def volume_sensor(
     data_type: Literal["int32", "float32"],
     unit: str = UnitOfVolume.LITERS,
     scale_factor: float = 1.0,
+    *,
+    enabled_default: bool = True,
 ) -> DataSpec:
     """Create a volume DataSpec."""
     return DataSpec(
@@ -165,6 +167,7 @@ def volume_sensor(
         state_class=SensorStateClass.TOTAL_INCREASING,
         display_precision=1,
         scale_factor=scale_factor,
+        enabled_default=enabled_default,
     )
 
 
@@ -211,8 +214,10 @@ def flow_rate_sensor(
 def energy_sensor(
     address: int,
     key: str,
+    *,
+    enabled_default: bool = True,
 ) -> DataSpec:
-    """Create an energy DataSpec."""
+    """Create a thermal energy DataSpec."""
     return DataSpec(
         address=address,
         function_code=FUNCTION_READ_CHANNELS,
@@ -222,7 +227,8 @@ def energy_sensor(
         translation_key=key,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
-        display_precision=1,
+        display_precision=3,
+        enabled_default=enabled_default,
     )
 
 
@@ -251,10 +257,10 @@ def power_sensor(
     address: int,
     key: str,
     scale_factor: float = 1.0,
-    display_precision: int = 1,
+    display_precision: int = 2,
     function_code: int = FUNCTION_READ_CHANNELS,
 ) -> DataSpec:
-    """Create a power DataSpec."""
+    """Create a thermal power DataSpec."""
     return DataSpec(
         address=address,
         function_code=function_code,
@@ -274,7 +280,7 @@ def duration_sensor(
     key: str,
     function_code: int = FUNCTION_READ_PARAMETERS,
 ) -> DataSpec:
-    """Create a duration/time DataSpec."""
+    """Create an operating duration DataSpec."""
     return DataSpec(
         address=address,
         function_code=function_code,
@@ -282,29 +288,10 @@ def duration_sensor(
         data_type="uint32",
         unit=UnitOfTime.HOURS,
         translation_key=key,
+        entity_category=EntityCategory.DIAGNOSTIC,
         device_class=SensorDeviceClass.DURATION,
         state_class=SensorStateClass.TOTAL_INCREASING,
         display_precision=0,
-    )
-
-
-def measurement_sensor(
-    address: int,
-    key: str,
-    data_type: Literal["int8", "uint8", "uint16", "float32"],
-    unit: str | None = None,
-    function_code: int = FUNCTION_READ_PARAMETERS,
-) -> DataSpec:
-    """Create a generic measurement DataSpec."""
-    return DataSpec(
-        address=address,
-        function_code=function_code,
-        key=key,
-        data_type=data_type,
-        unit=unit,
-        translation_key=key,
-        state_class=SensorStateClass.MEASUREMENT,
-        display_precision=1,
     )
 
 
@@ -314,7 +301,7 @@ def device_property_sensor(
     data_type: Literal["uint8", "uint16", "uint32", "uint64"],
     function_code: int = FUNCTION_READ_PARAMETERS,
 ) -> DevicePropertySpec:
-    """Create a device property spec."""
+    """Create a static device property spec."""
     return DevicePropertySpec(
         address=address,
         function_code=function_code,
@@ -330,6 +317,9 @@ def diagnostic_sensor(
     function_code: int = FUNCTION_READ_PARAMETERS,
     unit: str | None = None,
     scale_factor: float = 1.0,
+    *,
+    device_class: SensorDeviceClass | None = None,
+    enabled_default: bool = True,
 ) -> DataSpec:
     """Create a diagnostic DataSpec."""
     return DataSpec(
@@ -340,24 +330,34 @@ def diagnostic_sensor(
         unit=unit,
         translation_key=key,
         entity_category=EntityCategory.DIAGNOSTIC,
-        icon="mdi:information-outline",
-        device_class=None,
+        device_class=device_class,
         display_precision=None,
         scale_factor=scale_factor,
+        enabled_default=enabled_default,
+    )
+
+
+def device_datetime_sensor() -> DataSpec:
+    """Create the meter clock timestamp diagnostic DataSpec."""
+    return diagnostic_sensor(
+        0x0000,
+        "device_date_time",
+        "datetime",
+        FUNCTION_READ_SYSTEM_TIME,
+        device_class=SensorDeviceClass.TIMESTAMP,
+        enabled_default=False,
     )
 
 
 WATER_TYPE_A_METADATA = DeviceTypeMetadata(
     type_id=DeviceType.WATER_TYPE_A,
-    model_name="Water meter: Pulse Module",
+    model_name="Water Meter: Pulse Module",
     data_specs=(
         volume_sensor(0x01, "volume", "int32"),
         battery_voltage_sensor(0x0041),
         temperature_sensor(0x0040, "temperature", "int8"),
         diagnostic_sensor(0x0007, "error_flags", "uint16"),
-        diagnostic_sensor(
-            0x0000, "device_date_time", "datetime", FUNCTION_READ_SYSTEM_TIME
-        ),
+        device_datetime_sensor(),
     ),
     property_specs=(device_property_sensor(0x0002, "firmware_info", "uint64"),),
     property_parser=parse_firmware_info,
@@ -365,21 +365,49 @@ WATER_TYPE_A_METADATA = DeviceTypeMetadata(
 
 WATER_TYPE_B_METADATA = DeviceTypeMetadata(
     type_id=DeviceType.WATER_TYPE_B,
-    model_name="Water meter: Ultrasonic",
+    model_name="Water Meter: Ultrasonic",
     data_specs=(
         volume_sensor(0x01, "volume", "float32", scale_factor=1000.0),
-        volume_sensor(0x02, "volume_reverse", "float32", scale_factor=1000.0),
+        volume_sensor(
+            0x02,
+            "volume_reverse",
+            "float32",
+            scale_factor=1000.0,
+            enabled_default=False,
+        ),
         flow_rate_sensor(0x0100, FUNCTION_READ_PARAMETERS, scale_factor=1000.0),
-        volume_sensor(0x100, "pulse_input_1", "float32", scale_factor=1000.0),
-        volume_sensor(0x200, "pulse_input_2", "float32", scale_factor=1000.0),
-        volume_sensor(0x400, "pulse_input_3", "float32", scale_factor=1000.0),
-        volume_sensor(0x800, "pulse_input_4", "float32", scale_factor=1000.0),
+        volume_sensor(
+            0x100,
+            "pulse_input_1",
+            "float32",
+            scale_factor=1000.0,
+            enabled_default=False,
+        ),
+        volume_sensor(
+            0x200,
+            "pulse_input_2",
+            "float32",
+            scale_factor=1000.0,
+            enabled_default=False,
+        ),
+        volume_sensor(
+            0x400,
+            "pulse_input_3",
+            "float32",
+            scale_factor=1000.0,
+            enabled_default=False,
+        ),
+        volume_sensor(
+            0x800,
+            "pulse_input_4",
+            "float32",
+            scale_factor=1000.0,
+            enabled_default=False,
+        ),
         battery_voltage_sensor(0x0040),
         duration_sensor(0x000A, "operating_time"),
         diagnostic_sensor(0x80, "error_flags", "uint32", FUNCTION_READ_CHANNELS),
-        diagnostic_sensor(
-            0x0000, "device_date_time", "datetime", FUNCTION_READ_SYSTEM_TIME
-        ),
+        device_datetime_sensor(),
     ),
     property_specs=(device_property_sensor(0x0002, "firmware_info", "uint64"),),
     property_parser=parse_firmware_info,
@@ -387,7 +415,7 @@ WATER_TYPE_B_METADATA = DeviceTypeMetadata(
 
 WATER_TYPE_C_METADATA = DeviceTypeMetadata(
     type_id=DeviceType.WATER_TYPE_C,
-    model_name="Water meter: Electronic (Type 1)",
+    model_name="Water Meter: Electronic (Type 1)",
     data_specs=(
         volume_sensor(0x01, "volume", "float32", scale_factor=1000.0),
         flow_rate_sensor(0x02, scale_factor=1000.0),
@@ -399,6 +427,7 @@ WATER_TYPE_C_METADATA = DeviceTypeMetadata(
             "float32",
             unit=UnitOfVolumeFlowRate.LITERS_PER_HOUR,
             scale_factor=1000.0,
+            enabled_default=False,
         ),
         diagnostic_sensor(
             0x0126,
@@ -406,10 +435,9 @@ WATER_TYPE_C_METADATA = DeviceTypeMetadata(
             "float32",
             unit=UnitOfVolumeFlowRate.LITERS_PER_HOUR,
             scale_factor=1000.0,
+            enabled_default=False,
         ),
-        diagnostic_sensor(
-            0x0000, "device_date_time", "datetime", FUNCTION_READ_SYSTEM_TIME
-        ),
+        device_datetime_sensor(),
     ),
     property_specs=(device_property_sensor(0x0002, "firmware_info", "uint64"),),
     property_parser=parse_firmware_info,
@@ -417,15 +445,13 @@ WATER_TYPE_C_METADATA = DeviceTypeMetadata(
 
 WATER_TYPE_D_METADATA = DeviceTypeMetadata(
     type_id=DeviceType.WATER_TYPE_D,
-    model_name="Water meter: Electronic (Type 2)",
+    model_name="Water Meter: Electronic (Type 2)",
     data_specs=(
         volume_sensor(0x01, "volume", "float32", scale_factor=1000.0),
         flow_rate_sensor(0x0100, FUNCTION_READ_PARAMETERS, scale_factor=1000.0),
         battery_voltage_sensor(0x0040),
         diagnostic_sensor(0x80, "error_flags", "uint32"),
-        diagnostic_sensor(
-            0x0000, "device_date_time", "datetime", FUNCTION_READ_SYSTEM_TIME
-        ),
+        device_datetime_sensor(),
     ),
     property_specs=(device_property_sensor(0x0002, "firmware_info", "uint64"),),
     property_parser=parse_firmware_info,
@@ -433,24 +459,46 @@ WATER_TYPE_D_METADATA = DeviceTypeMetadata(
 
 WATER_TYPE_E_METADATA = DeviceTypeMetadata(
     type_id=DeviceType.WATER_TYPE_E,
-    model_name="Water meter: Two-Tariff",
+    model_name="Water Meter: Two-Tariff",
     data_specs=(
         temperature_sensor(0x04, "temperature", "float32", FUNCTION_READ_CHANNELS),
         volume_sensor(0x20, "volume_total", "float32", scale_factor=1000.0),
         volume_sensor(0x40, "volume_cold", "float32", scale_factor=1000.0),
         volume_sensor(0x80, "volume_hot", "float32", scale_factor=1000.0),
         flow_rate_sensor(0x100, FUNCTION_READ_CHANNELS, scale_factor=1000.0),
-        volume_sensor(0x200, "pulse_input_1", "float32", scale_factor=1000.0),
-        volume_sensor(0x400, "pulse_input_2", "float32", scale_factor=1000.0),
-        volume_sensor(0x800, "pulse_input_3", "float32", scale_factor=1000.0),
-        volume_sensor(0x1000, "pulse_input_4", "float32", scale_factor=1000.0),
+        volume_sensor(
+            0x200,
+            "pulse_input_1",
+            "float32",
+            scale_factor=1000.0,
+            enabled_default=False,
+        ),
+        volume_sensor(
+            0x400,
+            "pulse_input_2",
+            "float32",
+            scale_factor=1000.0,
+            enabled_default=False,
+        ),
+        volume_sensor(
+            0x800,
+            "pulse_input_3",
+            "float32",
+            scale_factor=1000.0,
+            enabled_default=False,
+        ),
+        volume_sensor(
+            0x1000,
+            "pulse_input_4",
+            "float32",
+            scale_factor=1000.0,
+            enabled_default=False,
+        ),
         battery_voltage_sensor(0x000A),
-        diagnostic_sensor(0x0008, "device_status", "uint8"),
+        diagnostic_sensor(0x0008, "device_status", "uint8", enabled_default=False),
         duration_sensor(0x000C, "operating_time"),
         diagnostic_sensor(0x0006, "error_flags", "uint32"),
-        diagnostic_sensor(
-            0x0000, "device_date_time", "datetime", FUNCTION_READ_SYSTEM_TIME
-        ),
+        device_datetime_sensor(),
     ),
     property_specs=(device_property_sensor(0x0002, "firmware_info", "uint64"),),
     property_parser=parse_firmware_info,
@@ -458,22 +506,46 @@ WATER_TYPE_E_METADATA = DeviceTypeMetadata(
 
 HEAT_TYPE_A_METADATA = DeviceTypeMetadata(
     type_id=DeviceType.HEAT_TYPE_A,
-    model_name="Heat Meter Apartment",
+    model_name="Heat Meter: Apartment",
     data_specs=(
         volume_sensor(0x01, "volume_supply", "float32", scale_factor=1000.0),
         volume_sensor(0x02, "volume_return", "float32", scale_factor=1000.0),
         temperature_sensor(0x04, "temp_supply", "float32", FUNCTION_READ_CHANNELS),
         temperature_sensor(0x08, "temp_return", "float32", FUNCTION_READ_CHANNELS),
         energy_sensor(0x10, "energy_heat"),
-        energy_sensor(0x20, "energy_cooling"),
+        energy_sensor(0x20, "energy_cooling", enabled_default=False),
         duration_sensor(0x40, "operating_time", FUNCTION_READ_CHANNELS),
         diagnostic_sensor(0x80, "error_flags", "uint32", FUNCTION_READ_CHANNELS),
         battery_voltage_sensor(0x0040, "uint16"),
         flow_rate_sensor(0x0100, FUNCTION_READ_PARAMETERS, scale_factor=1000.0),
-        volume_sensor(0x100, "pulse_input_1", "float32", scale_factor=1000.0),
-        volume_sensor(0x200, "pulse_input_2", "float32", scale_factor=1000.0),
-        volume_sensor(0x400, "pulse_input_3", "float32", scale_factor=1000.0),
-        volume_sensor(0x800, "pulse_input_4", "float32", scale_factor=1000.0),
+        volume_sensor(
+            0x100,
+            "pulse_input_1",
+            "float32",
+            scale_factor=1000.0,
+            enabled_default=False,
+        ),
+        volume_sensor(
+            0x200,
+            "pulse_input_2",
+            "float32",
+            scale_factor=1000.0,
+            enabled_default=False,
+        ),
+        volume_sensor(
+            0x400,
+            "pulse_input_3",
+            "float32",
+            scale_factor=1000.0,
+            enabled_default=False,
+        ),
+        volume_sensor(
+            0x800,
+            "pulse_input_4",
+            "float32",
+            scale_factor=1000.0,
+            enabled_default=False,
+        ),
         temperature_sensor(0x0130, "temp_diff", "float32", FUNCTION_READ_PARAMETERS),
         temperature_sensor(
             0x0131, "environment_temp", "int8", FUNCTION_READ_PARAMETERS
@@ -484,9 +556,7 @@ HEAT_TYPE_A_METADATA = DeviceTypeMetadata(
             scale_factor=1163.0,
             function_code=FUNCTION_READ_PARAMETERS,
         ),
-        diagnostic_sensor(
-            0x0000, "device_date_time", "datetime", FUNCTION_READ_SYSTEM_TIME
-        ),
+        device_datetime_sensor(),
         pressure_sensor(0x1000, "pressure_supply", scale_factor=1000.0),
         pressure_sensor(0x2000, "pressure_return", scale_factor=1000.0),
     ),
@@ -496,34 +566,56 @@ HEAT_TYPE_A_METADATA = DeviceTypeMetadata(
 
 HEAT_TYPE_B_METADATA = DeviceTypeMetadata(
     type_id=DeviceType.HEAT_TYPE_B,
-    model_name="Heat Meter Apartment (Legacy)",
+    model_name="Heat Meter: Apartment (Legacy)",
     data_specs=(
         temperature_sensor(0x04, "temp_supply", "float32", FUNCTION_READ_CHANNELS),
         temperature_sensor(0x08, "temp_return", "float32", FUNCTION_READ_CHANNELS),
         temperature_sensor(0x10, "temp_diff", "float32", FUNCTION_READ_CHANNELS),
         power_sensor(0x20, "power_heat", scale_factor=1163.0),
         energy_sensor(0x40, "energy_heat"),
-        energy_sensor(0x100000, "energy_cooling"),
+        energy_sensor(0x100000, "energy_cooling", enabled_default=False),
         volume_sensor(0x80, "volume", "float32", scale_factor=1000.0),
         flow_rate_sensor(0x100, FUNCTION_READ_CHANNELS, scale_factor=1000.0),
-        volume_sensor(0x200, "pulse_input_1", "float32", scale_factor=1000.0),
-        volume_sensor(0x400, "pulse_input_2", "float32", scale_factor=1000.0),
-        volume_sensor(0x800, "pulse_input_3", "float32", scale_factor=1000.0),
-        volume_sensor(0x1000, "pulse_input_4", "float32", scale_factor=1000.0),
+        volume_sensor(
+            0x200,
+            "pulse_input_1",
+            "float32",
+            scale_factor=1000.0,
+            enabled_default=False,
+        ),
+        volume_sensor(
+            0x400,
+            "pulse_input_2",
+            "float32",
+            scale_factor=1000.0,
+            enabled_default=False,
+        ),
+        volume_sensor(
+            0x800,
+            "pulse_input_3",
+            "float32",
+            scale_factor=1000.0,
+            enabled_default=False,
+        ),
+        volume_sensor(
+            0x1000,
+            "pulse_input_4",
+            "float32",
+            scale_factor=1000.0,
+            enabled_default=False,
+        ),
         duration_sensor(0x80000, "operating_time", FUNCTION_READ_CHANNELS),
         pressure_sensor(0x200000, "pressure_supply", scale_factor=1000.0),
         pressure_sensor(0x400000, "pressure_return", scale_factor=1000.0),
         diagnostic_sensor(0x10000000, "error_flags", "uint32", FUNCTION_READ_CHANNELS),
-        diagnostic_sensor(
-            0x0000, "device_date_time", "datetime", FUNCTION_READ_SYSTEM_TIME
-        ),
+        device_datetime_sensor(),
         battery_voltage_sensor(0x000A),
     ),
     property_specs=(device_property_sensor(0x0002, "firmware_info", "uint64"),),
     property_parser=parse_firmware_info,
 )
 
-DEVICE_TYPE_REGISTRY: dict[str, DeviceTypeMetadata] = {
+DEVICE_TYPE_REGISTRY: dict[DeviceType, DeviceTypeMetadata] = {
     DeviceType.WATER_TYPE_A: WATER_TYPE_A_METADATA,
     DeviceType.WATER_TYPE_B: WATER_TYPE_B_METADATA,
     DeviceType.WATER_TYPE_C: WATER_TYPE_C_METADATA,
@@ -532,3 +624,8 @@ DEVICE_TYPE_REGISTRY: dict[str, DeviceTypeMetadata] = {
     DeviceType.HEAT_TYPE_A: HEAT_TYPE_A_METADATA,
     DeviceType.HEAT_TYPE_B: HEAT_TYPE_B_METADATA,
 }
+
+
+def get_device_metadata(device_type: DeviceType | str) -> DeviceTypeMetadata:
+    """Return metadata for a Pulsar device type."""
+    return DEVICE_TYPE_REGISTRY[DeviceType(device_type)]

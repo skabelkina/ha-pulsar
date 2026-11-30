@@ -1,6 +1,4 @@
 {
-    "name": "Pulsar meters",
-    "homeassistant": "2023.3",
-    "country":  ["RU", "BY", "KZ", "UZ"],
-    "render_readme": true
+  "name": "Pulsar Meters",
+  "homeassistant": "2025.6.0"
 }

@@ -16,13 +16,6 @@
         "reveal": "always",
         "panel": "dedicated",
         "focus": false
-      },
-      "runOptions": {
-        "runOn": "default"
-      },
-      "group": {
-        "kind": "none",
-        "isDefault": false
       }
     },
     {
@@ -40,20 +33,13 @@
         "reveal": "always",
         "panel": "dedicated",
         "focus": false
-      },
-      "runOptions": {
-        "runOn": "default"
-      },
-      "group": {
-        "kind": "none",
-        "isDefault": false
       }
     },
     {
       "label": "Home Assistant: Run (Skip Pip)",
       "type": "shell",
       "command": "hass",
-      "args": ["--skip-pip", "-c", "config"],
+      "args": ["--debug", "-c", "config", "--skip-pip"],
       "options": {
         "env": {
           "PYTHONASYNCIODEBUG": "1"
@@ -64,17 +50,10 @@
         "reveal": "always",
         "panel": "dedicated",
         "focus": false
-      },
-      "runOptions": {
-        "runOn": "default"
-      },
-      "group": {
-        "kind": "none",
-        "isDefault": false
       }
     },
     {
-      "label": "Emulators: Run All",
+      "label": "Emulator: Run Pulsar Meters",
       "type": "shell",
       "command": "python3",
       "args": ["emulators/run_all.py"],
@@ -87,13 +66,6 @@
         "panel": "dedicated",
         "focus": true,
         "clear": true
-      },
-      "runOptions": {
-        "runOn": "default"
-      },
-      "group": {
-        "kind": "none",
-        "isDefault": false
       }
     }
   ]

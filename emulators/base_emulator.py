@@ -547,6 +547,10 @@ class BaseEmulator(ABC):
 
                 except socket.timeout:
                     continue
+                except OSError:
+                    if not self.running:
+                        break
+                    raise
                 except (OSError, ValueError, ConnectionError) as e:
                     logger.error("Error processing request: %s", e)
                     break
@@ -580,6 +584,10 @@ class BaseEmulator(ABC):
                     client_thread.start()
                 except socket.timeout:
                     continue
+                except OSError:
+                    if not self.running:
+                        break
+                    raise
         except KeyboardInterrupt:
             logger.info("Server interrupted by user")
         finally:

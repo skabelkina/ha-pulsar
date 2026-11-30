@@ -1,85 +1,91 @@
-"""DataUpdateCoordinator for Pulsar devices."""
+"""DataUpdateCoordinator for Pulsar Meters."""
 
 from __future__ import annotations
 
 from datetime import timedelta
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DEFAULT_SCAN_INTERVAL
+from .const import DEFAULT_SCAN_INTERVAL, DOMAIN
+from .exceptions import PulsarError
 from .pulsardevice import PulsarDevice
+
+if TYPE_CHECKING:
+    from . import PulsarConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
 
 class PulsarDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
-    """Coordinator to fetch data from Pulsar device."""
+    """Coordinator that polls a single Pulsar meter subentry."""
+
+    config_entry: PulsarConfigEntry
 
     def __init__(
         self,
         hass: HomeAssistant,
+        config_entry: PulsarConfigEntry,
+        subentry: ConfigSubentry,
         device: PulsarDevice,
-        device_id: str,
         scan_interval: timedelta = DEFAULT_SCAN_INTERVAL,
     ) -> None:
-        """Initialize coordinator."""
+        """Initialize Pulsar meter coordinator."""
         super().__init__(
             hass,
             _LOGGER,
-            name=f"Pulsar {device.name}",
+            config_entry=config_entry,
+            name=f"{device.metadata.model_name} {subentry.title}",
             update_interval=scan_interval,
         )
+        self.subentry = subentry
         self.device = device
-        self._device_id = device_id
-        self._property_cache: dict[str, Any] | None = None
+        self.properties: dict[str, Any] = {}
+
+    @property
+    def device_identifier(self) -> str:
+        """Return stable device identifier for the device registry."""
+        return str(self.device.serial_number)
+
+    @property
+    def sw_version(self) -> str | None:
+        """Return software version from cached device properties."""
+        val = self.properties.get("sw_version")
+        return str(val) if val is not None else None
+
+    @property
+    def hw_version(self) -> str | None:
+        """Return hardware version from cached device properties."""
+        val = self.properties.get("hw_version")
+        return str(val) if val is not None else None
+
+    async def _async_setup(self) -> None:
+        """Read static meter metadata once during initial coordinator setup."""
+        try:
+            self.properties = await self.device.async_read_properties()
+        except PulsarError as err:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="communication_error",
+                translation_placeholders={
+                    "name": self.subentry.title,
+                    "error": str(err),
+                },
+            ) from err
 
     async def _async_update_data(self) -> dict[str, Any]:
-        """Fetch data from device (in executor to avoid blocking)."""
+        """Fetch latest readings from the Pulsar meter."""
         try:
-            # Fetch properties once if not cached
-            if self._property_cache is None:
-                await self.hass.async_add_executor_job(self._fetch_properties)
-            return await self.hass.async_add_executor_job(self._fetch_data)
-        except Exception as err:
-            raise UpdateFailed(f"Error communicating with device: {err}") from err
-
-    def _fetch_properties(self) -> None:
-        """Fetch device properties once and cache them (runs in thread pool)."""
-        if self._property_cache is not None:
-            return
-
-        properties: dict[str, Any] = {}
-        for property_spec in self.device.metadata.property_specs:
-            if (value := self.device.read_data(property_spec)) is not None:
-                properties[property_spec.key] = value
-
-        if self.device.metadata.property_parser:
-            parsed = self.device.metadata.property_parser(properties)
-            properties.update(parsed)
-
-        self._property_cache = properties
-
-    def _fetch_data(self) -> dict[str, Any]:
-        """Fetch all metrics for device (runs in thread pool)."""
-        return {
-            data_spec.key: value
-            for data_spec in self.device.metadata.data_specs
-            if (value := self.device.read_data(data_spec)) is not None
-        }
-
-    @property
-    def sw_version(self) -> int | None:
-        """Return software version from cached properties."""
-        if self._property_cache is None:
-            return None
-        return self._property_cache.get("sw_version")
-
-    @property
-    def hw_version(self) -> int | None:
-        """Return hardware version from cached properties."""
-        if self._property_cache is None:
-            return None
-        return self._property_cache.get("hw_version")
+            return await self.device.async_poll()
+        except PulsarError as err:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="communication_error",
+                translation_placeholders={
+                    "name": self.subentry.title,
+                    "error": str(err),
+                },
+            ) from err

@@ -39,7 +39,7 @@ def get_device_config(config: dict[str, Any], device_type: str) -> dict[str, Any
 
     Args:
         config: Full configuration dictionary.
-        device_type: Device type key (e.g., 'water_meter_type_b', 'heat_meter').
+        device_type: Device type key (e.g., 'water_meter_type_a', 'heat_meter').
 
     Returns:
         Device-specific configuration dictionary.
@@ -62,11 +62,11 @@ def get_archive_config(config: dict[str, Any]) -> dict[str, Any]:
     Returns:
         Archive configuration dictionary.
     """
-    return config.get("archives", {
-        "hourly_records": 24,
-        "daily_records": 7,
-        "monthly_records": 3,
-    })
-
-
-
+    return config.get(
+        "archives",
+        {
+            "hourly_records": 24,
+            "daily_records": 7,
+            "monthly_records": 3,
+        },
+    )

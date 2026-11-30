@@ -1,118 +1,123 @@
 {
-  "config": {
-    "abort": {
-      "address_already_configured": "Device with this address is already configured",
-      "name_already_exists": "Device with this name already exists"
-    },
-    "error": {
-      "cannot_connect": "Failed to connect"
-    },
-    "flow_title": "{name}",
-    "step": {
-      "choose_serial_port": {
-        "data": {
-          "device_or_address": "Serial Device Path"
-        },
-        "description": "Select the serial port for your meters",
-        "title": "Select a Serial Port"
-      },
-      "manual_port_config": {
-        "data": {
-          "device_or_address": "Serial device path or IP address",
-          "scan_interval": "Scan interval (seconds)"
-        },
-        "description": "Enter the serial port settings",
-        "title": "Serial Port Settings"
-      },
-      "configure_device": {
-        "data": {
-          "name": "Enter name for device",
-          "serial_id": "Enter device serial number",
-          "type": "Choose type of device"
-        },
-        "description": "Enter the device settings",
-        "title": "Add device"
-      },
-      "add_menu": {
-        "menu_options": {
-          "configure_device": "Add device",
-          "complete": "Complete"
-        },
-        "description": "You can add additional device or complete setup",
-        "title": "Add device"
+  "selector": {
+    "device_type": {
+      "options": {
+        "water_type_a": "Water Meter: Pulse Module",
+        "water_type_b": "Water Meter: Ultrasonic",
+        "water_type_c": "Water Meter: Electronic (Type 1)",
+        "water_type_d": "Water Meter: Electronic (Type 2)",
+        "water_type_e": "Water Meter: Two-Tariff",
+        "heat_type_a": "Heat Meter: Apartment",
+        "heat_type_b": "Heat Meter: Apartment (Legacy)"
       }
     }
   },
-  "options": {
-    "flow_title": "{name}",
+  "config": {
     "abort": {
-      "address_already_configured": "Device with this address is already configured",
-      "name_already_exists": "Device with this name already exists"
+      "already_configured": "This serial port or TCP gateway is already configured.",
+      "reconfigure_successful": "Connection settings were updated."
+    },
+    "error": {
+      "cannot_connect": "Failed to connect to the serial port, TCP gateway, or meter.",
+      "invalid_host": "Enter a valid hostname or IP address.",
+      "invalid_name": "Meter name cannot be blank.",
+      "invalid_serial_id": "Enter a valid meter serial number (1–99999999).",
+      "invalid_serial_port": "Enter a valid serial port path or URI (e.g. /dev/ttyUSB0 or esphome://...)."
     },
     "step": {
-      "yaml_import": {
-        "title": "Not Supported",
-        "description": "Options cannot be edited when configured via YAML."
-      },
-      "configure_menu": {
-        "title": "Configuration",
-        "description": "Please select the desired action",
+      "user": {
+        "title": "Connection Type",
+        "description": "Choose how your Pulsar meters are connected.",
         "menu_options": {
-          "configure_device": "Add device",
-          "edit_device": "Edit device",
-          "change_port": "Change port settings",
-          "scan_interval": "Scan interval"
+          "serial": "Serial port",
+          "tcp": "TCP gateway"
         }
       },
-      "choose_serial_port": {
+      "serial": {
+        "title": "Serial Port",
+        "description": "Select a detected serial port or enter a device path / serialx URI.",
         "data": {
-          "device_or_address": "Serial Device Path"
+          "serial_port": "Serial port",
+          "baudrate": "Baud rate",
+          "scan_interval": "Polling interval (seconds)"
         },
-        "description": "Select the serial port for your meters",
-        "title": "Select a Serial Port"
-      },
-      "manual_port_config": {
-        "data": {
-          "device_or_address": "Serial device path or IP address",
-          "scan_interval": "Scan interval (seconds)"
-        },
-        "description": "Enter the serial port settings",
-        "title": "Serial Port Settings"
-      },
-      "configure_device": {
-        "data": {
-          "name": "Enter name for device",
-          "serial_id": "Enter device serial number",
-          "type": "Choose type of device"
-        },
-        "description": "Enter the device settings",
-        "title": "Add device"
-      },
-      "edit_device": {
-        "title": "Edit device",
-        "description": "Pick the configured device you wish to edit",
-        "data": {
-          "selected_device": "Device to edit"
+        "data_description": {
+          "serial_port": "Device path (e.g. /dev/serial/by-id/... or /dev/ttyUSB0) or serialx URI (e.g. esphome://..., rfc2217://...).",
+          "baudrate": "Default is 9600.",
+          "scan_interval": "How often to poll meters (5–3600 seconds)."
         }
       },
-      "change_port": {
-        "title": "Change port settings",
-        "description": "You can change port settings"
-      },
-      "scan_interval": {
-        "title": "Scan Interval",
-        "description": "Configure the scan interval for device updates",
+      "tcp": {
+        "title": "TCP Gateway",
+        "description": "Enter the host and port of your transparent TCP-to-RS485 gateway.",
         "data": {
-          "scan_interval": "Scan interval (seconds)"
+          "host": "Host",
+          "port": "Port",
+          "scan_interval": "Polling interval (seconds)"
+        },
+        "data_description": {
+          "host": "Hostname or IP address.",
+          "port": "TCP port (typically 4001).",
+          "scan_interval": "How often to poll meters (5–3600 seconds)."
         }
       },
-      "add_menu": {
-        "menu_options": {
-          "configure_device": "Add device",
-          "complete": "Complete"
+      "meter": {
+        "title": "Add Meter",
+        "description": "Enter the parameters for the first Pulsar meter on this bus.",
+        "data": {
+          "name": "Name",
+          "type": "Meter type",
+          "serial_id": "Serial number (address)"
         },
-        "description": "You can add additional device or complete setup",
-        "title": "Add device"
+        "data_description": {
+          "serial_id": "Meter serial number printed on the device (used as its RS-485 address)."
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "meter": {
+      "entry_type": "Meter",
+      "initiate_flow": {
+        "user": "Add meter",
+        "reconfigure": "Reconfigure meter"
+      },
+      "abort": {
+        "entry_not_loaded": "The parent connection entry must be loaded before managing meters.",
+        "reconfigure_successful": "Meter configuration was updated."
+      },
+      "error": {
+        "address_already_configured": "A meter with this serial number is already configured on this bus.",
+        "cannot_connect": "Failed to communicate with the meter.",
+        "invalid_name": "Meter name cannot be blank.",
+        "invalid_serial_id": "Enter a valid meter serial number (1–99999999).",
+        "name_already_exists": "A meter with this name already exists on this bus."
+      },
+      "step": {
+        "user": {
+          "title": "Add Meter",
+          "description": "Enter the parameters for the Pulsar meter.",
+          "data": {
+            "name": "Name",
+            "type": "Meter type",
+            "serial_id": "Serial number (address)"
+          },
+          "data_description": {
+            "serial_id": "Meter serial number printed on the device (used as its RS-485 address)."
+          }
+        },
+        "reconfigure": {
+          "title": "Reconfigure Meter",
+          "description": "Update the parameters for this Pulsar meter.",
+          "data": {
+            "name": "Name",
+            "type": "Meter type",
+            "serial_id": "Serial number (address)"
+          },
+          "data_description": {
+            "serial_id": "Meter serial number printed on the device (used as its RS-485 address)."
+          }
+        }
       }
     }
   },
@@ -130,9 +135,6 @@
       "volume_hot": {
         "name": "Hot water volume"
       },
-      "volume_forward": {
-        "name": "Forward volume"
-      },
       "volume_reverse": {
         "name": "Reverse volume"
       },
@@ -144,9 +146,6 @@
       },
       "temperature": {
         "name": "Temperature"
-      },
-      "device_temperature": {
-        "name": "Device temperature"
       },
       "temp_supply": {
         "name": "Supply temperature"
@@ -167,16 +166,16 @@
         "name": "Error flags"
       },
       "device_date_time": {
-        "name": "Device date/time"
+        "name": "Device clock"
       },
       "flow_rate": {
         "name": "Flow rate"
       },
       "flow_threshold_min": {
-        "name": "Flow threshold minimum"
+        "name": "Minimum flow threshold"
       },
       "flow_threshold_max": {
-        "name": "Flow threshold maximum"
+        "name": "Maximum flow threshold"
       },
       "power_heat": {
         "name": "Heat power"
@@ -184,17 +183,8 @@
       "energy_heat": {
         "name": "Heat energy"
       },
-      "energy_heat_kwh": {
-        "name": "Heat energy"
-      },
       "energy_cooling": {
         "name": "Cooling energy"
-      },
-      "energy_cooling_kwh": {
-        "name": "Cooling energy"
-      },
-      "operation_time": {
-        "name": "Operation time"
       },
       "operating_time": {
         "name": "Operating time"
@@ -219,47 +209,12 @@
       },
       "device_status": {
         "name": "Device status"
-      },
-      "module_detached": {
-        "name": "Module detached"
       }
     }
   },
-  "selector": {
-    "device_type": {
-      "options": {
-        "water_type_a": "Water meter: Pulse Module",
-        "water_type_b": "Water meter: Ultrasonic",
-        "water_type_c": "Water meter: Electronic (Type 1)",
-        "water_type_d": "Water meter: Electronic (Type 2)",
-        "water_type_e": "Water meter: Two-Tariff",
-        "heat_type_a": "Heat Meter Apartment",
-        "heat_type_b": "Heat Meter Apartment (Legacy)"
-      }
-    }
-  },
-  "title": "Pulsar meters",
-  "device": {
-    "water_type_a": {
-      "name": "Water meter: Pulse Module"
-    },
-    "water_type_b": {
-      "name": "Water meter: Ultrasonic"
-    },
-    "water_type_c": {
-      "name": "Water meter: Electronic (Type 1)"
-    },
-    "water_type_d": {
-      "name": "Water meter: Electronic (Type 2)"
-    },
-    "water_type_e": {
-      "name": "Water meter: Two-Tariff"
-    },
-    "heat_type_a": {
-      "name": "Heat Meter Apartment"
-    },
-    "heat_type_b": {
-      "name": "Heat Meter Apartment (Legacy)"
+  "exceptions": {
+    "communication_error": {
+      "message": "Error communicating with Pulsar meter {name}: {error}"
     }
   }
 }

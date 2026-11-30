@@ -4,3 +4,11 @@ __pycache__
 *.pyc
 !config/configuration.yaml
 .DS_Store
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.venv
+*.egg-info
+.coverage
+.coverage.*
+htmlcov/

@@ -1,0 +1,36 @@
+{
+  "entity": {
+    "sensor": {
+      "device_date_time": {
+        "default": "mdi:clock-outline"
+      },
+      "device_status": {
+        "default": "mdi:information-outline"
+      },
+      "error_flags": {
+        "default": "mdi:alert-circle-outline"
+      },
+      "flow_threshold_max": {
+        "default": "mdi:water-plus"
+      },
+      "flow_threshold_min": {
+        "default": "mdi:water-minus"
+      },
+      "operating_time": {
+        "default": "mdi:timer-outline"
+      },
+      "pulse_input_1": {
+        "default": "mdi:counter"
+      },
+      "pulse_input_2": {
+        "default": "mdi:counter"
+      },
+      "pulse_input_3": {
+        "default": "mdi:counter"
+      },
+      "pulse_input_4": {
+        "default": "mdi:counter"
+      }
+    }
+  }
+}

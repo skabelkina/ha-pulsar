@@ -1,16 +1,14 @@
 {
-    "domain": "pulsar",
-    "name": "Pulsar meters",
-    "version": "v1.0.0",
-    "config_flow": true,
-    "integration_type": "device",
-    "documentation": "https://github.com/KnyazSh/ha-pulsar",
-    "issue_tracker": "https://github.com/KnyazSh/ha-pulsar/issues",
-    "requirements": [
-      "pyserial==3.5",
-      "pyserial-asyncio==0.6"
-    ],
-    "codeowners": ["@KnyazSh"],
-    "iot_class": "local_polling",
-    "translations": ["translations"]
-  }
+  "domain": "pulsar",
+  "name": "Pulsar Meters",
+  "categories": ["energy.meters_monitoring"],
+  "codeowners": ["@skabelkina"],
+  "config_flow": true,
+  "documentation": "https://github.com/skabelkina/ha-pulsar",
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/skabelkina/ha-pulsar/issues",
+  "loggers": ["custom_components.pulsar"],
+  "requirements": ["serialx>=1.0.0"],
+  "version": "2.0.0"
+}

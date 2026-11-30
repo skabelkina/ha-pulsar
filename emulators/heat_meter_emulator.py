@@ -320,7 +320,7 @@ def main():
 
     parser = argparse.ArgumentParser(description="PulsarM Heat Meter Emulator")
     parser.add_argument(
-        "--port", type=int, default=9602, help="TCP port to listen on (default: 9602)"
+        "--port", type=int, default=9607, help="TCP port to listen on (default: 9607)"
     )
     args = parser.parse_args()
 

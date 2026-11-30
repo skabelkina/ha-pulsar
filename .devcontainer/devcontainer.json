@@ -1,5 +1,5 @@
 {
-  "name": "Pulsar integration dev",
+  "name": "Pulsar Meters integration dev",
   "context": "..",
   "dockerFile": "../Dockerfile.dev",
   "containerEnv": {
@@ -12,6 +12,7 @@
     "label=disable",
     "--network=host"
   ],
+  "forwardPorts": [8123],
   "customizations": {
     "vscode": {
       "extensions": [
@@ -20,8 +21,7 @@
         "ms-python.vscode-pylance",
         "redhat.vscode-yaml",
         "esbenp.prettier-vscode",
-        "GitHub.vscode-pull-request-github",
-        "GitHub.copilot"
+        "GitHub.vscode-pull-request-github"
       ],
       "settings": {
         "python.experiments.optOutFrom": ["pythonTestAdapter"],

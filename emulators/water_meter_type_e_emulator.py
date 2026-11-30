@@ -67,7 +67,7 @@ class WaterMeterTypeEEmulator(BaseEmulator):
         Type E has:
         - Channel 1 (0x01): Volume Forward (Float32)
         - Channel 2 (0x02): Volume Reverse (Float32)
-        - Channel 8 (0x08): Error Flags (UINT32)
+        - Channel 8 (0x80): Error Flags (UINT32)
 
         Args:
             channel_mask: Bitmask of channels to read.
@@ -88,12 +88,12 @@ class WaterMeterTypeEEmulator(BaseEmulator):
         if channel_mask & 0x02:
             channel_data.extend(self.encode_float32(self.channel_2_volume_reverse))
 
-        # Channel 8: Error Flags (UINT32, bit 3)
-        if channel_mask & 0x08:
+        # Channel 8: Error Flags (UINT32, bit 7 = 0x80)
+        if channel_mask & 0x80:
             channel_data.extend(self.encode_uint(self.channel_8_error_flags, 4))
 
         # Reject if requesting other channels
-        if channel_mask & ~0x0B:  # Only bits 0, 1, and 3 are valid (0x01, 0x02, 0x08)
+        if channel_mask & ~0x83:  # Only bits 0, 1, and 7 are valid (0x01, 0x02, 0x80)
             return None
 
         return bytes(channel_data) if len(channel_data) > 0 else None
