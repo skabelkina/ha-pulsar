@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import logging
 import math
 import struct
 from unittest.mock import AsyncMock, MagicMock
@@ -11,6 +12,7 @@ import pytest
 
 from custom_components.pulsar.const import (
     CONNECTION_TYPE_TCP,
+    ERR_INVALID_CHANNEL_MASK,
     ERR_PARAMETER_MISSING,
     ERROR_RESPONSE_FUNC_CODE,
     FUNCTION_READ_CHANNELS,
@@ -218,3 +220,57 @@ async def test_async_probe_succeeds_and_fails() -> None:
         connection_type=CONNECTION_TYPE_TCP, host="127.0.0.1", port=9601
     )
     assert real_transport.endpoint == "127.0.0.1:9601"
+
+
+async def test_async_poll_filters_keys_and_skips_empty() -> None:
+    transport = _make_mock_transport()
+    device = PulsarDevice(transport, WATER_TYPE_A_METADATA, "Cold", 12345678)
+
+    transport.async_send.side_effect = [
+        _build_response(
+            device, 12345678, FUNCTION_READ_CHANNELS, struct.pack("<I", 5000), 1
+        ),
+        _build_response(
+            device, 12345678, FUNCTION_READ_PARAMETERS, struct.pack("<Q", 0), 2
+        ),
+    ]
+
+    data = await device.async_poll(keys={"volume", "error_flags"})
+    assert data == {"volume": 5000, "error_flags": 0}
+    assert transport.async_send.await_count == 2
+
+    # Empty keys set returns immediately without touching transport
+    transport.async_send.reset_mock()
+    assert await device.async_poll(keys=set()) == {}
+    transport.async_send.assert_not_awaited()
+
+
+async def test_async_poll_warns_for_enabled_error_and_nan(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    transport = _make_mock_transport()
+    device = PulsarDevice(transport, WATER_TYPE_C_METADATA, "Meter", 12345678)
+
+    transport.async_send.side_effect = [
+        _build_response(
+            device,
+            12345678,
+            FUNCTION_READ_CHANNELS,
+            struct.pack("<f", math.nan),
+            1,
+        ),
+        _build_response(
+            device,
+            12345678,
+            ERROR_RESPONSE_FUNC_CODE,
+            bytes([ERR_INVALID_CHANNEL_MASK]),
+            2,
+        ),
+    ]
+
+    with caplog.at_level(logging.WARNING):
+        data = await device.async_poll(keys={"volume", "flow_rate"})
+
+    assert data == {}
+    assert "non-finite value" in caplog.text
+    assert "Invalid channel mask" in caplog.text

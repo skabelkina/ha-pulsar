@@ -209,6 +209,11 @@ async def test_live_emulator_tcp_full_ha_setup(
         for key, expected_val in expected_states.items():
             assert coordinator.data[key] == pytest.approx(expected_val, rel=1e-3)
 
+        # Disabled-by-default specs must not be polled
+        for spec in coordinator.device.metadata.data_specs:
+            if not spec.enabled_default:
+                assert spec.key not in coordinator.data
+
         # Verify device registry metadata
         dev_reg = dr.async_get(hass)
         device = dev_reg.async_get_device_by_identifier(

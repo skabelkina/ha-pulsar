@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 import datetime
 import logging
 import math
@@ -331,14 +332,28 @@ class PulsarDevice:
             properties.update(self._metadata.property_parser(properties))
         return properties
 
-    async def async_poll(self) -> dict[str, Any]:
-        """Poll all configured sensor specs for this meter atomically on the bus."""
+    def _specs_for_keys(self, keys: Collection[str] | None) -> tuple[DataSpec, ...]:
+        """Return data specs matching ``keys``, or all specs if ``keys`` is None."""
+        if keys is None:
+            return self._metadata.data_specs
+        key_set = set(keys)
+        return tuple(spec for spec in self._metadata.data_specs if spec.key in key_set)
+
+    async def async_poll(self, keys: Collection[str] | None = None) -> dict[str, Any]:
+        """Poll configured sensor specs for this meter atomically on the bus.
+
+        When ``keys`` is provided, only specs whose key is in ``keys`` are polled.
+        """
         results: dict[str, Any] = {}
+        specs_to_poll = self._specs_for_keys(keys)
+        if not specs_to_poll:
+            return results
+
         frame_errors = 0
         responded = False
 
         async with self._transport.session():
-            for data_spec in self._metadata.data_specs:
+            for data_spec in specs_to_poll:
                 data_type_label = (
                     "channel"
                     if data_spec.function_code == FUNCTION_READ_CHANNELS

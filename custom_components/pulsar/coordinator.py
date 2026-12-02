@@ -7,7 +7,9 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigSubentry
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DEFAULT_SCAN_INTERVAL, DOMAIN
@@ -76,10 +78,26 @@ class PulsarDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 },
             ) from err
 
+    def _get_enabled_keys(self) -> set[str]:
+        """Return sensor keys enabled in the entity registry (or enabled by default)."""
+        ent_reg = er.async_get(self.hass)
+        enabled_keys: set[str] = set()
+        for data_spec in self.device.metadata.data_specs:
+            unique_id = f"{self.device_identifier}_{data_spec.key}"
+            entity_id = ent_reg.async_get_entity_id(Platform.SENSOR, DOMAIN, unique_id)
+            if entity_id is None:
+                if data_spec.enabled_default:
+                    enabled_keys.add(data_spec.key)
+            else:
+                reg_entry = ent_reg.async_get(entity_id)
+                if reg_entry is None or not reg_entry.disabled:
+                    enabled_keys.add(data_spec.key)
+        return enabled_keys
+
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch latest readings from the Pulsar meter."""
         try:
-            return await self.device.async_poll()
+            return await self.device.async_poll(keys=self._get_enabled_keys())
         except PulsarError as err:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
