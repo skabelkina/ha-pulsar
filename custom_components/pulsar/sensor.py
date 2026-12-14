@@ -3,37 +3,20 @@
 from __future__ import annotations
 
 import datetime
+from typing import Any
 
-from homeassistant.components.sensor import SensorEntity, SensorEntityDescription
+from homeassistant.components.sensor import SensorEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
 from . import PulsarConfigEntry
-from .coordinator import PulsarDataUpdateCoordinator
-from .device_specs import DeviceTypeMetadata
+from .coordinator import PulsarCoordinator
+from .device_specs import PulsarSensorEntityDescription
 from .entity import PulsarEntity
+from .error_flags import format_error_flags_attributes, format_reed_switch_attributes
 
 PARALLEL_UPDATES = 0
-
-
-def create_sensor_descriptions(
-    metadata: DeviceTypeMetadata,
-) -> tuple[SensorEntityDescription, ...]:
-    """Create sensor descriptions from device metadata."""
-    return tuple(
-        SensorEntityDescription(
-            key=data_spec.key,
-            translation_key=data_spec.translation_key or data_spec.key,
-            device_class=data_spec.device_class,
-            state_class=data_spec.state_class,
-            native_unit_of_measurement=data_spec.unit,
-            suggested_display_precision=data_spec.display_precision,
-            entity_category=data_spec.entity_category,
-            entity_registry_enabled_default=data_spec.enabled_default,
-        )
-        for data_spec in metadata.data_specs
-    )
 
 
 async def async_setup_entry(
@@ -41,14 +24,13 @@ async def async_setup_entry(
     entry: PulsarConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up Pulsar sensors dynamically from each meter subentry."""
+    """Set up Pulsar sensors declaratively from each meter subentry."""
     del hass
     for subentry_id, coordinator in entry.runtime_data.coordinators.items():
-        descriptions = create_sensor_descriptions(coordinator.device.metadata)
         async_add_entities(
             (
                 PulsarSensorEntity(coordinator, description)
-                for description in descriptions
+                for description in coordinator.spec.sensors
             ),
             config_subentry_id=subentry_id,
         )
@@ -57,10 +39,12 @@ async def async_setup_entry(
 class PulsarSensorEntity(PulsarEntity, SensorEntity):
     """Representation of a Pulsar meter sensor entity."""
 
+    entity_description: PulsarSensorEntityDescription
+
     def __init__(
         self,
-        coordinator: PulsarDataUpdateCoordinator,
-        description: SensorEntityDescription,
+        coordinator: PulsarCoordinator,
+        description: PulsarSensorEntityDescription,
     ) -> None:
         """Initialize Pulsar sensor entity."""
         super().__init__(coordinator)
@@ -82,3 +66,22 @@ class PulsarSensorEntity(PulsarEntity, SensorEntity):
         if self.coordinator.data is None:
             return None
         return self.coordinator.data.get(self.entity_description.key)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return natively translatable decoded bitmask attributes when applicable."""
+        if self.coordinator.data is None:
+            return None
+        raw = self.coordinator.data.get(self.entity_description.key)
+        if not isinstance(raw, int) or isinstance(raw, bool):
+            return None
+        if (
+            self.entity_description.key == "error_flags"
+            and self.coordinator.spec.error_profile is not None
+        ):
+            return format_error_flags_attributes(
+                raw, self.coordinator.spec.error_profile
+            )
+        if self.entity_description.key == "reed_switch":
+            return format_reed_switch_attributes(raw)
+        return None

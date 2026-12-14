@@ -9,52 +9,60 @@ from unittest.mock import AsyncMock, patch
 
 from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.const import CONF_HOST, CONF_PORT
+from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import MockConfigEntry, mock_component
 
+from custom_components.pulsar.client import DetectionResult, DeviceInfoData
 from custom_components.pulsar.const import (
     CONF_BAUDRATE,
     CONF_CONNECTION_TYPE,
-    CONF_SCAN_INTERVAL,
+    CONF_MODEL,
     CONF_SERIAL_ID,
     CONF_SERIAL_PORT,
-    CONF_TYPE,
     CONNECTION_TYPE_SERIAL,
     CONNECTION_TYPE_TCP,
     DEFAULT_BAUDRATE,
-    DEFAULT_SCAN_INTERVAL_SECONDS,
     DOMAIN,
     SUBENTRY_TYPE_METER,
 )
-from custom_components.pulsar.device_specs import DeviceType
+from custom_components.pulsar.device_specs import MeterModel
 
 
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(
+    hass: HomeAssistant,
     enable_custom_integrations: None,
 ) -> None:
-    """Enable loading custom integrations in all HA tests."""
+    """Enable loading custom integrations and stub usb dependency in HA tests."""
     del enable_custom_integrations
+    mock_component(hass, "usb")
 
 
 @pytest.fixture
-def sample_properties() -> dict[str, Any]:
-    """Return sample static meter properties (firmware/hardware versions)."""
-    return {
-        "firmware_info": (200 << 32) | (10 << 16) | 100,
-        "sw_version": 200,
-        "hw_version": 10,
-    }
+def sample_device_info() -> DeviceInfoData:
+    """Return sample static meter identification & firmware metadata."""
+    return DeviceInfoData(
+        device_id=319,
+        sw_version="100-10.200-01.00",
+        hw_version="10",
+    )
+
+
+@pytest.fixture
+def sample_detection() -> DetectionResult:
+    """Return sample auto-detection result."""
+    return DetectionResult(device_id=319, model=MeterModel.WATER_MODULE)
 
 
 @pytest.fixture
 def sample_water_data() -> dict[str, Any]:
-    """Return realistic polled measurements for Water Meter Type A."""
+    """Return realistic polled measurements for Water Meter Module."""
     return {
         "volume": 123456,
         "battery_voltage": 3.62,
-        "temperature": 22,
+        "device_temperature": 22,
         "error_flags": 0,
         "device_date_time": datetime.datetime(
             2026, 5, 1, 12, 30, 0, tzinfo=dt_util.get_default_time_zone()
@@ -64,20 +72,16 @@ def sample_water_data() -> dict[str, Any]:
 
 @pytest.fixture
 def sample_heat_data() -> dict[str, Any]:
-    """Return realistic polled measurements for Heat Meter Type A."""
+    """Return realistic polled measurements for Apartment Heat Meter."""
     return {
-        "volume_supply": 567890.0,
-        "volume_return": 565120.0,
+        "volume": 567890.0,
         "temp_supply": 75.5,
         "temp_return": 45.2,
         "temp_diff": 30.3,
-        "environment_temp": 21,
+        "device_temperature": 21,
         "energy_heat": 123.45,
-        "energy_cooling": 0.0,
         "power_heat": 581.5,
         "flow_rate": 500.0,
-        "pressure_supply": 500.0,
-        "pressure_return": 400.0,
         "battery_voltage": 3.7,
         "operating_time": 8760,
         "error_flags": 0,
@@ -86,17 +90,15 @@ def sample_heat_data() -> dict[str, Any]:
 
 def make_meter_subentry(
     *,
-    device_type: DeviceType | str = DeviceType.WATER_TYPE_A,
+    model: MeterModel | str = MeterModel.WATER_MODULE,
     title: str = "Cold Water",
     serial_id: int = 12345678,
 ) -> ConfigSubentryData:
     """Create a meter ConfigSubentryData helper."""
-    type_val = (
-        device_type.value if isinstance(device_type, DeviceType) else str(device_type)
-    )
+    model_val = model.value if isinstance(model, MeterModel) else str(model)
     return ConfigSubentryData(
         data={
-            CONF_TYPE: type_val,
+            CONF_MODEL: model_val,
             CONF_SERIAL_ID: serial_id,
         },
         subentry_type=SUBENTRY_TYPE_METER,
@@ -109,7 +111,6 @@ def make_tcp_entry(
     *,
     host: str = "127.0.0.1",
     port: int = 9601,
-    scan_interval: int = DEFAULT_SCAN_INTERVAL_SECONDS,
     subentries: list[ConfigSubentryData] | None = None,
 ) -> MockConfigEntry:
     """Create a MockConfigEntry for a TCP gateway hub."""
@@ -117,14 +118,13 @@ def make_tcp_entry(
         subentries = [make_meter_subentry()]
     return MockConfigEntry(
         domain=DOMAIN,
-        version=2,
+        version=3,
         title=f"Pulsar ({host}:{port})",
         unique_id=f"tcp:{host.lower()}:{port}",
         data={
             CONF_CONNECTION_TYPE: CONNECTION_TYPE_TCP,
             CONF_HOST: host,
             CONF_PORT: port,
-            CONF_SCAN_INTERVAL: scan_interval,
         },
         subentries_data=subentries,
     )
@@ -134,7 +134,6 @@ def make_serial_entry(
     *,
     serial_port: str = "/dev/ttyUSB0",
     baudrate: int = DEFAULT_BAUDRATE,
-    scan_interval: int = DEFAULT_SCAN_INTERVAL_SECONDS,
     subentries: list[ConfigSubentryData] | None = None,
 ) -> MockConfigEntry:
     """Create a MockConfigEntry for a serial port hub."""
@@ -142,14 +141,13 @@ def make_serial_entry(
         subentries = [make_meter_subentry()]
     return MockConfigEntry(
         domain=DOMAIN,
-        version=2,
+        version=3,
         title=f"Pulsar ({serial_port})",
         unique_id=f"serial:{serial_port}",
         data={
             CONF_CONNECTION_TYPE: CONNECTION_TYPE_SERIAL,
             CONF_SERIAL_PORT: serial_port,
             CONF_BAUDRATE: baudrate,
-            CONF_SCAN_INTERVAL: scan_interval,
         },
         subentries_data=subentries,
     )
@@ -157,10 +155,11 @@ def make_serial_entry(
 
 @pytest.fixture
 def mock_pulsar_io(
-    sample_properties: dict[str, Any],
+    sample_device_info: DeviceInfoData,
+    sample_detection: DetectionResult,
     sample_water_data: dict[str, Any],
 ) -> Generator[dict[str, AsyncMock]]:
-    """Patch PulsarTransport and PulsarDevice I/O methods."""
+    """Patch PulsarTransport and PulsarClient I/O methods."""
     with (
         patch(
             "custom_components.pulsar.transport.PulsarTransport.async_test_connection",
@@ -171,25 +170,31 @@ def mock_pulsar_io(
             new_callable=AsyncMock,
         ) as mock_close,
         patch(
-            "custom_components.pulsar.pulsardevice.PulsarDevice.async_read_properties",
+            "custom_components.pulsar.client.PulsarClient.async_detect_device",
             new_callable=AsyncMock,
-            return_value=sample_properties,
-        ) as mock_read_props,
+            return_value=sample_detection,
+        ) as mock_detect,
         patch(
-            "custom_components.pulsar.pulsardevice.PulsarDevice.async_poll",
+            "custom_components.pulsar.client.PulsarClient.async_read_device_info",
+            new_callable=AsyncMock,
+            return_value=sample_device_info,
+        ) as mock_read_info,
+        patch(
+            "custom_components.pulsar.client.PulsarClient.async_poll",
             new_callable=AsyncMock,
             return_value=sample_water_data,
         ) as mock_poll,
         patch(
-            "custom_components.pulsar.pulsardevice.PulsarDevice.async_probe",
+            "custom_components.pulsar.client.PulsarClient.async_probe",
             new_callable=AsyncMock,
-            return_value=sample_properties,
+            return_value=sample_device_info,
         ) as mock_probe,
     ):
         yield {
             "test_connection": mock_test_conn,
             "close": mock_close,
-            "read_properties": mock_read_props,
+            "detect": mock_detect,
+            "read_device_info": mock_read_info,
             "poll": mock_poll,
             "probe": mock_probe,
         }

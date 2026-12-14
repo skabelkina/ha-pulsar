@@ -1,6 +1,6 @@
 [tool.ruff]
 required-version = ">=0.13.0"
-target-version = "py313"
+target-version = "py314"
 
 [tool.ruff.lint]
 select = [

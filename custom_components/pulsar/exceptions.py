@@ -15,6 +15,15 @@ class PulsarProtocolError(PulsarError):
     """Exception raised when protocol errors occur."""
 
 
+class PulsarDeviceError(PulsarProtocolError):
+    """Exception raised when a meter returns an error frame (function 0x00)."""
+
+    def __init__(self, error_code: int, message: str) -> None:
+        """Initialize device error with protocol error code."""
+        super().__init__(message)
+        self.error_code = error_code
+
+
 class PulsarFrameError(PulsarProtocolError):
     """Exception raised when frame validation fails."""
 

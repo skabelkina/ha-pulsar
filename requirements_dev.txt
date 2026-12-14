@@ -1,5 +1,5 @@
 # Development and testing requirements for Pulsar Meters integration
-homeassistant
+homeassistant>=2026.8
 serialx>=1.0.0
 pytest
 pytest-asyncio

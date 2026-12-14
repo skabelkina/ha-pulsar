@@ -1,10 +1,10 @@
-# PulsarM Emulator Configuration
+# PulsarM Emulator Configuration (v3.0 — aligned with official Pulsar Device IDs)
 
-# Water Meter Type A: Pulse Modules (Int32, modern parameters)
+# Water Meter Module V1/Mini (water_module, Int32 volume, modern FW)
 water_meter_type_a:
   port: 9601
   address: 12345671
-  device_id: 260
+  device_id: 319
   channels:
     volume: 1234567 # liters (Int32 format)
   parameters:
@@ -20,7 +20,7 @@ water_meter_type_a:
     revision: 1
     modification: 0
 
-# Water Meter Type D: Two-Tariff Meters (Float32, multi-channel)
+# Water Meter Two-Tariff (water_meter_two_tariff, Float32 multi-channel)
 water_meter_type_d:
   port: 9604
   address: 12345674
@@ -44,7 +44,7 @@ water_meter_type_d:
     revision: 2
     modification: 1
 
-# Water Meter Type E: Ultrasonic (Float32, reverse volume, parameter-based flow rate)
+# Water Meter Standard / Ultrasonic (water_meter, Float32, parameter-based flow rate)
 water_meter_type_e:
   port: 9605
   address: 12345675
@@ -52,7 +52,7 @@ water_meter_type_e:
   channels:
     volume: 1234.567 # m³ (Channel 1, Float32)
     volume_reverse: 12.345 # m³ (Channel 2, Float32)
-    error_flags: 0 # UINT32 (Channel 8, bit 3)
+    error_flags: 0 # UINT32 (Channel 8)
   parameters:
     flow_rate: 0.5 # m³/h (Parameter 0x0100, Float32)
     battery_voltage: 3600 # mV (Parameter 0x0040, UINT16)
@@ -65,18 +65,18 @@ water_meter_type_e:
     revision: 2
     modification: 1
 
-# Water Meter Type F: Electronic Gen 2/V24 (Float32, flow rate)
+# Water Meter Electronic V2/V24 (water_meter_electronic, Float32)
 water_meter_type_f:
   port: 9606
   address: 12345676
-  device_id: 439
+  device_id: 371
   channels:
     volume: 1234.567 # m³ (Channel 1, Float32)
     flow_rate: 0.5 # m³/h (Channel 2, Float32)
   parameters:
-    battery_voltage: 3600 # mV (UINT16, range 1700-4000)
+    battery_voltage: 3600 # mV (UINT16)
     current_errors: 0 # UINT16
-    module_detached: 0 # UINT16
+    module_detached: 0 # UINT16 (Parameter 0x0010 error flags)
     flow_threshold_min: 0.01 # m³/h (Float32)
     flow_threshold_max: 10.0 # m³/h (Float32)
   firmware:
@@ -86,26 +86,26 @@ water_meter_type_f:
     revision: 2
     modification: 1
 
-# Heat Meter (Apartment - Type A)
+# Heat Meter Apartment Standard (heat_meter, Device ID 420)
 heat_meter:
   port: 9607
   address: 87654321
-  device_id: 0x0043
+  device_id: 420
   channels:
-    volume_supply: 567.89 # m³
-    volume_return: 565.12 # m³
-    temp_supply: 75.5 # °C
-    temp_return: 45.2 # °C
-    energy_heat: 123.45 # Gcal
-    energy_cooling: 10.0 # Gcal
-    operating_time: 8760 # hours
-    error_flags: 0 # UINT32
+    volume_supply: 567.89 # m³ (Channel 1)
+    volume_return: 1.25 # m³ (Channel 2: reverse volume)
+    temp_supply: 75.5 # °C (Channel 3)
+    temp_return: 45.2 # °C (Channel 4)
+    energy_heat: 123.45 # Gcal (Channel 5)
+    energy_cooling: 10.0 # Gcal (Channel 6)
+    operating_time: 8760 # hours (Channel 7)
+    error_flags: 0 # UINT32 (Channel 8)
     pulse_input_1: 10.0 # m³
     pulse_input_2: 20.0 # m³
     pulse_input_3: 30.0 # m³
     pulse_input_4: 40.0 # m³
-    pressure_supply: 0.5 # MPa
-    pressure_return: 0.4 # MPa
+    pressure_supply: 0.5 # MPa (Channel 13)
+    pressure_return: 0.4 # MPa (Channel 14)
   parameters:
     battery_voltage: 3700 # mV
     flow_rate: 0.5 # m³/h
@@ -114,15 +114,94 @@ heat_meter:
     power_heat: 0.5 # Gcal/h
     last_rssi: -70 # dBm (int8)
   firmware:
-    fw_number: 150
-    hw_version: 11
-    sw_version: 250
-    revision: 2
-    modification: 1
+    fw_number: 60
+    hw_version: 3
+    sw_version: 8
+    revision: 1
+    modification: 11
+
+# Gas Meter Standard (gas_meter, Device ID 435)
+gas_meter:
+  port: 9608
+  address: 12345678
+  device_id: 435
+  channels:
+    gas_volume: 1234.567 # m³ (Channel 1, Float32)
+    gas_volume_reverse: 0.5 # m³ (Channel 2, Float32)
+    temperature: 18.5 # °C (Channel 3, Float32)
+    gas_pressure: 101.3 # kPa (Channel 13, Float32)
+    error_flags: 264 # UINT32 (Channel 8: 0x00000108 = battery_low + invalid_medium)
+  parameters:
+    gas_flow_rate: 2.345 # m³/h (Parameter 0x0100, Float32)
+    environment_temp: 21 # °C (Parameter 0x0131, INT8)
+    battery_voltage: 3650 # mV (Parameter 0x0040, UINT16)
+    operating_time: 4320 # hours (Parameter 0x000A, UINT32)
+  firmware:
+    fw_number: 70
+    hw_version: 2
+    sw_version: 14
+    revision: 0
+    modification: 3
+
+# Thermo-Hygrometer V1 (thermo_hygrometer, Device ID 387, 2-byte uint16 channels)
+thermo_hygrometer:
+  port: 9609
+  address: 12345679
+  device_id: 387
+  channels:
+    temperature: 2345 # 23.45 °C (Channel 1, UINT16 * 0.01)
+    humidity: 4860 # 48.60 % (Channel 2, UINT16 * 0.01)
+  parameters:
+    error_flags: 0 # UINT16 (Parameter 0x0010)
+    battery_voltage: 3580 # mV (Parameter 0x0040, UINT16)
+  firmware:
+    fw_number: 80
+    hw_version: 1
+    sw_version: 5
+    revision: 0
+    modification: 2
+
+# Pulse Counter Legacy Pulsar 2M-16M (pulse_counter_legacy, Device ID 172, 8-byte float64)
+pulse_counter_legacy:
+  port: 9610
+  address: 12345680
+  device_id: 172
+  channels:
+    channel_1: 12345.6789 # Float64 (8 bytes)
+    channel_2: 98765.4321 # Float64 (8 bytes)
+  parameters:
+    error_flags: 0 # UINT8 (Parameter 0x0006)
+    legacy_firmware: 402 # UINT16 (Parameter 0x0005)
+
+# Electricity Meter 1-Phase 1-Tariff 1F1T (electric_1p1t, Device ID 365, int16 power & PF)
+electric_1p1t:
+  port: 9611
+  address: 12345681
+  device_id: 365
+  channels:
+    energy_tariff_1: 456789 # 4567.89 kWh (Channel 1, UINT32 * 0.01)
+    reactive_energy_q1_tariff_1: 12345 # 123.45 kvarh (Channel 2, UINT32 * 0.01)
+    reactive_energy_q4_tariff_1: 6789 # 67.89 kvarh (Channel 3, UINT32 * 0.01)
+  parameters:
+    frequency: 5001 # 50.01 Hz (Parameter 0x0100, UINT16 * 0.01)
+    voltage: 23140 # 231.40 V (Parameter 0x010A, UINT16 * 0.01)
+    current: 5432 # 5.432 A (Parameter 0x010B, INT32 * 0.001)
+    active_power: 1240 # 1240 W (Parameter 0x010C, INT16)
+    reactive_power: -185 # -185 var (Parameter 0x010D, INT16, signed negative)
+    apparent_power: 1255 # 1255 VA (Parameter 0x010E, INT16)
+    power_factor: -988 # -0.988 (Parameter 0x010F, INT16 * 0.001, signed negative)
+    phase_angle: -85 # -8.5 ° (Parameter 0x0110, INT16 * 0.1)
+    current_neutral: 5430 # 5.430 A (Parameter 0x012C, INT32 * 0.001)
+    error_flags: 0 # UINT16 (Parameter 0x016D)
+  firmware:
+    fw_number: 90
+    hw_version: 4
+    sw_version: 12
+    revision: 1
+    modification: 0
 
 # Archive configuration
 archives:
-  # Number of records to generate for each archive type
   hourly_records: 24
   daily_records: 7
   monthly_records: 3

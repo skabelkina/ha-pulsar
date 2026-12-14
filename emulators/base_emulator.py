@@ -182,6 +182,17 @@ class BaseEmulator(ABC):
         """
         return struct.pack("<d", value)
 
+    def encode_int16(self, value: int) -> bytes:
+        """Encode integer as signed 16-bit (little-endian).
+
+        Args:
+            value: Integer value (signed).
+
+        Returns:
+            2 bytes.
+        """
+        return struct.pack("<h", value)
+
     def encode_int32(self, value: int) -> bytes:
         """Encode integer as signed 32-bit (little-endian).
 

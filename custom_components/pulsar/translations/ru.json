@@ -1,14 +1,29 @@
 {
   "selector": {
-    "device_type": {
+    "meter_model": {
       "options": {
-        "water_type_a": "Модуль счётчика воды",
-        "water_type_b": "Водосчётчик ультразвуковой",
-        "water_type_c": "Водосчётчик электронный (Тип 1)",
-        "water_type_d": "Водосчётчик электронный (Тип 2)",
-        "water_type_e": "Водосчётчик двухтарифный",
-        "heat_type_a": "Теплосчётчик квартирный",
-        "heat_type_b": "Теплосчётчик квартирный (Legacy)"
+        "auto": "Автоопределение",
+        "water_meter": "Водосчётчик (стандартный / ультразвуковой)",
+        "water_meter_electronic": "Водосчётчик электронный (V2/V24)",
+        "water_meter_two_tariff": "Водосчётчик двухтарифный",
+        "water_module": "Модуль счётчика воды (V1 / Mini)",
+        "water_meter_m": "Водосчётчик Пульсар-М (многоструйный / v6)",
+        "water_meter_digital": "Водосчётчик RS-485 (с цифровым выходом)",
+        "heat_meter": "Теплосчётчик квартирный (стандартный)",
+        "heat_meter_compact": "Теплосчётчик компактный (V3/V4 и УЗ v2)",
+        "heat_meter_building": "Теплосчётчик общедомовой УЗ (V46)",
+        "gas_meter": "Счётчик газа (стандартный)",
+        "thermo_hygrometer": "Термогигрометр (V1)",
+        "pulse_counter_2ch": "Счётчик импульсов 2К (V1/V7)",
+        "pulse_counter_3ch": "Счётчик импульсов 3К (V1)",
+        "pulse_counter_6ch": "Счётчик импульсов 6К (V1)",
+        "pulse_counter_16ch": "Счётчик импульсов 10/16К (V1)",
+        "pulse_counter_legacy": "Счётчик импульсов Пульсар 2М–16М / GPRS",
+        "radio_receiver": "Приёмный модуль РадиоПульсар (16РМ-М / 24РМ-М)",
+        "electric_1p1t": "Электросчётчик 1Ф1Т",
+        "electric_1p4t": "Электросчётчик 1Ф4Т",
+        "electric_1p4t_mf": "Электросчётчик 1Ф4Т(МФ)",
+        "electric_3p4t": "Электросчётчик 3Ф4Т"
       }
     }
   },
@@ -20,17 +35,17 @@
     "error": {
       "cannot_connect": "Не удалось подключиться к порту, TCP-шлюзу или счётчику.",
       "invalid_host": "Укажите корректный хост или IP-адрес.",
-      "invalid_name": "Имя счётчика не может быть пустым.",
       "invalid_serial_id": "Укажите корректный серийный номер счётчика (1–99999999).",
-      "invalid_serial_port": "Укажите корректный путь к последовательному порту или URI (например, /dev/ttyUSB0 или esphome://...)."
+      "invalid_serial_port": "Укажите корректный путь к последовательному порту или URI (например, /dev/ttyUSB0 или esphome://...).",
+      "unsupported_device": "Обнаруженный идентификатор прибора использует не протокол Пульсар-М (например, Modbus, M-Bus или СПОДЭС/DLMS). Вы можете выбрать модель вручную, если прибор совместим."
     },
     "step": {
       "user": {
         "title": "Тип подключения",
         "description": "Выберите способ подключения счётчиков Пульсар.",
         "menu_options": {
-          "serial": "Последовательный порт",
-          "tcp": "TCP-шлюз"
+          "tcp": "TCP-шлюз",
+          "serial": "Последовательный порт"
         }
       },
       "serial": {
@@ -38,13 +53,22 @@
         "description": "Выберите обнаруженный порт или введите путь / serialx URI.",
         "data": {
           "serial_port": "Последовательный порт",
-          "baudrate": "Скорость обмена",
-          "scan_interval": "Интервал опроса (секунды)"
+          "serial_id": "Серийный номер первого счётчика (адрес)"
         },
         "data_description": {
           "serial_port": "Путь к устройству (например, /dev/serial/by-id/... или /dev/ttyUSB0) или serialx URI (например, esphome://..., rfc2217://...).",
-          "baudrate": "По умолчанию 9600.",
-          "scan_interval": "Периодичность опроса счётчиков (5–3600 секунд)."
+          "serial_id": "Серийный номер с корпуса прибора (адрес RS-485; модель определится автоматически)."
+        },
+        "sections": {
+          "more_options": {
+            "name": "Дополнительные настройки",
+            "data": {
+              "baudrate": "Скорость обмена"
+            },
+            "data_description": {
+              "baudrate": "По умолчанию 9600 (19200 для приёмных модулей РадиоПульсар)."
+            }
+          }
         }
       },
       "tcp": {
@@ -53,24 +77,19 @@
         "data": {
           "host": "Хост",
           "port": "Порт",
-          "scan_interval": "Интервал опроса (секунды)"
+          "serial_id": "Серийный номер первого счётчика (адрес)"
         },
         "data_description": {
           "host": "Имя хоста или IP-адрес.",
           "port": "TCP-порт (обычно 4001).",
-          "scan_interval": "Периодичность опроса счётчиков (5–3600 секунд)."
+          "serial_id": "Серийный номер с корпуса прибора (адрес RS-485; модель определится автоматически)."
         }
       },
-      "meter": {
-        "title": "Добавление счётчика",
-        "description": "Введите параметры первого счётчика Пульсар на шине.",
+      "meter_model": {
+        "title": "Выбор модели счётчика",
+        "description": "Не удалось автоматически определить модель счётчика (серийный номер {serial_id}, обнаружено: {detected_info}). Выберите модель вручную.",
         "data": {
-          "name": "Имя",
-          "type": "Тип счётчика",
-          "serial_id": "Серийный номер (адрес)"
-        },
-        "data_description": {
-          "serial_id": "Серийный номер счётчика с корпуса прибора (используется как адрес RS-485)."
+          "model": "Модель счётчика"
         }
       }
     }
@@ -89,21 +108,27 @@
       "error": {
         "address_already_configured": "Счётчик с таким серийным номером уже добавлен на эту шину.",
         "cannot_connect": "Не удалось связаться со счётчиком.",
+        "detection_failed": "Не удалось автоматически определить модель счётчика. Выберите модель вручную.",
         "invalid_name": "Имя счётчика не может быть пустым.",
         "invalid_serial_id": "Укажите корректный серийный номер счётчика (1–99999999).",
-        "name_already_exists": "Счётчик с таким именем уже существует на этой шине."
+        "unsupported_device": "Обнаруженный идентификатор прибора использует не протокол Пульсар-М (например, Modbus, M-Bus или СПОДЭС/DLMS). Вы можете выбрать модель вручную, если прибор совместим."
       },
       "step": {
         "user": {
           "title": "Добавление счётчика",
-          "description": "Введите параметры счётчика Пульсар.",
+          "description": "Введите серийный номер счётчика Пульсар. Модель прибора будет определена автоматически.",
           "data": {
-            "name": "Имя",
-            "type": "Тип счётчика",
             "serial_id": "Серийный номер (адрес)"
           },
           "data_description": {
             "serial_id": "Серийный номер счётчика с корпуса прибора (используется как адрес RS-485)."
+          }
+        },
+        "meter_model": {
+          "title": "Выбор модели счётчика",
+          "description": "Не удалось автоматически определить модель счётчика (серийный номер {serial_id}, обнаружено: {detected_info}). Выберите модель вручную.",
+          "data": {
+            "model": "Модель счётчика"
           }
         },
         "reconfigure": {
@@ -111,10 +136,11 @@
           "description": "Обновите параметры счётчика Пульсар.",
           "data": {
             "name": "Имя",
-            "type": "Тип счётчика",
+            "model": "Модель счётчика",
             "serial_id": "Серийный номер (адрес)"
           },
           "data_description": {
+            "model": "Выберите «Автоопределение», чтобы запросить модель прибора повторно, или укажите модель вручную.",
             "serial_id": "Серийный номер счётчика с корпуса прибора (используется как адрес RS-485)."
           }
         }
@@ -123,93 +149,248 @@
   },
   "entity": {
     "sensor": {
-      "volume": {
-        "name": "Объём"
-      },
-      "volume_total": {
-        "name": "Общий объём"
-      },
-      "volume_cold": {
-        "name": "Объём холодной воды"
-      },
-      "volume_hot": {
-        "name": "Объём горячей воды"
-      },
-      "volume_reverse": {
-        "name": "Обратный объём"
-      },
-      "volume_supply": {
-        "name": "Объём подачи"
-      },
-      "volume_return": {
-        "name": "Объём обратки"
-      },
-      "temperature": {
-        "name": "Температура"
-      },
-      "temp_supply": {
-        "name": "Температура подачи"
-      },
-      "temp_return": {
-        "name": "Температура обратки"
-      },
-      "temp_diff": {
-        "name": "Разность температур"
-      },
-      "environment_temp": {
-        "name": "Температура окружающей среды"
-      },
-      "battery_voltage": {
-        "name": "Напряжение батареи"
-      },
+      "active_power": { "name": "Активная мощность" },
+      "active_power_l1": { "name": "Активная мощность L1" },
+      "active_power_l2": { "name": "Активная мощность L2" },
+      "active_power_l3": { "name": "Активная мощность L3" },
+      "active_power_total": { "name": "Суммарная активная мощность" },
+      "apparent_power": { "name": "Полная мощность" },
+      "apparent_power_l1": { "name": "Полная мощность L1" },
+      "apparent_power_l2": { "name": "Полная мощность L2" },
+      "apparent_power_l3": { "name": "Полная мощность L3" },
+      "battery_operating_time": { "name": "Время работы от батареи" },
+      "battery_voltage": { "name": "Напряжение батареи" },
+      "channel_1": { "name": "Канал 1" },
+      "channel_1_flow_rate": { "name": "Расход канала 1" },
+      "channel_2": { "name": "Канал 2" },
+      "channel_2_flow_rate": { "name": "Расход канала 2" },
+      "channel_3": { "name": "Канал 3" },
+      "channel_3_flow_rate": { "name": "Расход канала 3" },
+      "channel_4": { "name": "Канал 4" },
+      "channel_4_flow_rate": { "name": "Расход канала 4" },
+      "channel_5": { "name": "Канал 5" },
+      "channel_5_flow_rate": { "name": "Расход канала 5" },
+      "channel_6": { "name": "Канал 6" },
+      "channel_6_flow_rate": { "name": "Расход канала 6" },
+      "channel_7": { "name": "Канал 7" },
+      "channel_8": { "name": "Канал 8" },
+      "channel_9": { "name": "Канал 9" },
+      "channel_10": { "name": "Канал 10" },
+      "channel_11": { "name": "Канал 11" },
+      "channel_12": { "name": "Канал 12" },
+      "channel_13": { "name": "Канал 13" },
+      "channel_14": { "name": "Канал 14" },
+      "channel_15": { "name": "Канал 15" },
+      "channel_16": { "name": "Канал 16" },
+      "channel_17": { "name": "Канал 17" },
+      "channel_18": { "name": "Канал 18" },
+      "channel_19": { "name": "Канал 19" },
+      "channel_20": { "name": "Канал 20" },
+      "channel_21": { "name": "Канал 21" },
+      "channel_22": { "name": "Канал 22" },
+      "channel_23": { "name": "Канал 23" },
+      "channel_24": { "name": "Канал 24" },
+      "compressibility_factor": { "name": "Коэффициент сжимаемости" },
+      "current": { "name": "Ток" },
+      "current_imbalance": { "name": "Небаланс тока" },
+      "current_l1": { "name": "Ток L1" },
+      "current_l2": { "name": "Ток L2" },
+      "current_l3": { "name": "Ток L3" },
+      "current_neutral": { "name": "Ток нейтрали" },
+      "device_date_time": { "name": "Часы счётчика" },
+      "device_status": { "name": "Статус устройства" },
+      "device_temperature": { "name": "Температура прибора" },
+      "energy_consumed_water": { "name": "Тепловая энергия потреблённой воды" },
+      "energy_cooling": { "name": "Энергия охлаждения" },
+      "energy_heat": { "name": "Тепловая энергия" },
+      "energy_tariff_1": { "name": "Энергия тариф 1" },
+      "energy_tariff_2": { "name": "Энергия тариф 2" },
+      "energy_tariff_3": { "name": "Энергия тариф 3" },
+      "energy_tariff_4": { "name": "Энергия тариф 4" },
+      "energy_total": { "name": "Суммарная энергия" },
+      "energy_total_reverse": { "name": "Обратная суммарная энергия" },
       "error_flags": {
-        "name": "Флаги ошибок"
+        "name": "Флаги ошибок",
+        "state_attributes": {
+          "active_errors": {
+            "name": "Активные ошибки",
+            "state": {
+              "afe_error": "Ошибка микросхемы AFE",
+              "battery_low": "Разряд батареи",
+              "case_open": "Вскрытие корпуса",
+              "channel_1_filter_error": "Помехи фильтра канала 1",
+              "channel_2_filter_error": "Помехи фильтра канала 2",
+              "channel_3_filter_error": "Помехи фильтра канала 3",
+              "channel_4_filter_error": "Помехи фильтра канала 4",
+              "channel_5_filter_error": "Помехи фильтра канала 5",
+              "channel_6_filter_error": "Помехи фильтра канала 6",
+              "channel_7_filter_error": "Помехи фильтра канала 7",
+              "channel_8_filter_error": "Помехи фильтра канала 8",
+              "channel_9_filter_error": "Помехи фильтра канала 9",
+              "channel_10_filter_error": "Помехи фильтра канала 10",
+              "channel_11_filter_error": "Помехи фильтра канала 11",
+              "channel_12_filter_error": "Помехи фильтра канала 12",
+              "channel_13_filter_error": "Помехи фильтра канала 13",
+              "channel_14_filter_error": "Помехи фильтра канала 14",
+              "channel_15_filter_error": "Помехи фильтра канала 15",
+              "channel_16_filter_error": "Помехи фильтра канала 16",
+              "choke_1_error": "Обрыв или замыкание дросселя 1",
+              "choke_2_error": "Обрыв или замыкание дросселя 2",
+              "clock_error": "Ошибка тактирования",
+              "eeprom_error": "Ошибка EEPROM",
+              "energy_balance_error": "Ошибка баланса энергий",
+              "energy_direction_error": "Ошибка направления энергии (схемы включения)",
+              "flash_error": "Ошибка памяти FLASH",
+              "flowmeter_2_high_flow": "Высокий расход расходомера 2",
+              "flowmeter_2_low_flow": "Низкий расход расходомера 2",
+              "flowmeter_3_high_flow": "Высокий расход расходомера 3",
+              "flowmeter_3_low_flow": "Низкий расход расходомера 3",
+              "flowmeter_error_1": "Ошибка расходомера 1 (дроссель 1 / низкий контраст / акустический шум)",
+              "flowmeter_error_2": "Ошибка расходомера 2 (дроссель 2 / низкая добротность / слабый УЗ)",
+              "flowmeter_error_3": "Ошибка расходомера 3 (высокая добротность / ВЧ поле)",
+              "hardware_error": "Аппаратный сбой",
+              "hf_crystal_error": "Неисправность ВЧ кварца",
+              "high_acoustic_noise": "Высокий уровень акустического шума",
+              "high_flow": "Высокий расход",
+              "high_pressure": "Высокое давление",
+              "high_q_factor": "Высокая добротность (воздействие ВЧ поля)",
+              "high_temperature": "Высокая температура",
+              "interface_error": "Ошибка интерфейса",
+              "invalid_medium": "Отсутствие корректной измеряемой среды",
+              "invalid_time": "Некорректное время прибора",
+              "low_contrast": "Низкий контраст",
+              "low_flow": "Низкий расход",
+              "low_pressure": "Низкое давление",
+              "low_q_factor": "Низкая добротность",
+              "low_temperature": "Низкая температура",
+              "low_ultrasound_signal": "Низкий уровень ультразвука",
+              "magnetic_tamper": "Воздействие магнитного поля (геркон)",
+              "mass_balance_error": "Ошибка баланса масс",
+              "measurement_controller_error": "Ошибка измерительного контроллера",
+              "measurement_error": "Ошибка измерений",
+              "measurement_frontend_error": "Ошибка измерительного фронтенда",
+              "metal_detector_crc_error": "Ошибка CRC детектора металла",
+              "metal_detector_no_data": "Нет данных от детектора металла",
+              "metal_detector_wire_break": "Обрыв провода детектора металла",
+              "metal_detector_write_error": "Ошибка записи детектора металла",
+              "negative_channel_value": "Отрицательное значение в канале",
+              "next_tariff_schedule_error": "Ошибка расписания следующего тарифа",
+              "no_water": "Нет воды в трубопроводе",
+              "phase_sequence_error": "Ошибка последовательности фаз",
+              "pressure_sensor_1_error": "Неисправность датчика давления 1",
+              "pressure_sensor_2_error": "Неисправность датчика давления 2",
+              "pressure_sensor_error": "Неисправность датчиков давления",
+              "ram_reset": "Сброс ОЗУ / счётчиков",
+              "relay_error": "Ошибка переключения реле нагрузки",
+              "return_thermometer_error": "Неисправность термометра обратки",
+              "reverse_flow": "Обратный поток",
+              "rf_transceiver_error": "Неисправность радиомодуля (RF)",
+              "rtc_crystal_error": "Неисправность часового кварца",
+              "software_error": "Ошибка программного обеспечения",
+              "substitute_pressure": "Подставное значение давления",
+              "substitute_temperature": "Подставное значение температуры",
+              "supply_thermometer_error": "Неисправность термометра подачи",
+              "tariff_block_error": "Ошибка блока тарифа",
+              "tariff_fatal_error": "Критическая ошибка всех блоков тарифа",
+              "temp_diff_direction_error": "Некорректный знак перепада температур",
+              "temp_diff_low": "Перепад температур ниже порога",
+              "terminal_cover_open": "Вскрытие клеммной крышки",
+              "thermometer_2_error": "Неисправность термометра 2",
+              "thermometer_error": "Неисправность термометра",
+              "ultrasonic_ic_error": "Ошибка микросхемы УЗ"
+            }
+          },
+          "hex_value": {
+            "name": "Маска (HEX)"
+          }
+        }
       },
-      "device_date_time": {
-        "name": "Часы счётчика"
+      "error_operating_time": { "name": "Время работы с ошибками" },
+      "flow_rate": { "name": "Текущий расход" },
+      "flow_threshold_max": { "name": "Верхний порог расхода" },
+      "flow_threshold_min": { "name": "Нижний порог расхода" },
+      "frequency": { "name": "Частота" },
+      "gas_flow_rate": { "name": "Расход газа" },
+      "gas_flow_rate_uncorrected": { "name": "Неприведённый расход газа" },
+      "gas_pressure": { "name": "Давление газа" },
+      "gas_pressure_2": { "name": "Давление газа 2" },
+      "gas_volume": { "name": "Объём газа" },
+      "gas_volume_reverse": { "name": "Обратный объём газа" },
+      "gas_volume_reverse_uncorrected": { "name": "Неприведённый обратный объём газа" },
+      "gas_volume_uncorrected": { "name": "Неприведённый объём газа" },
+      "humidity": { "name": "Влажность" },
+      "mass_lost": { "name": "Масса потерь" },
+      "mass_return": { "name": "Масса обратки" },
+      "mass_reverse": { "name": "Обратная масса" },
+      "mass_supply": { "name": "Масса подачи" },
+      "normal_operating_time": { "name": "Время штатной работы" },
+      "operating_time": { "name": "Время работы" },
+      "phase_angle": { "name": "Угол сдвига фаз" },
+      "phase_angle_l1": { "name": "Угол сдвига фаз L1" },
+      "phase_angle_l2": { "name": "Угол сдвига фаз L2" },
+      "phase_angle_l3": { "name": "Угол сдвига фаз L3" },
+      "power_factor": { "name": "Коэффициент мощности" },
+      "power_factor_l1": { "name": "Коэффициент мощности L1" },
+      "power_factor_l2": { "name": "Коэффициент мощности L2" },
+      "power_factor_l3": { "name": "Коэффициент мощности L3" },
+      "power_factor_total": { "name": "Суммарный коэффициент мощности" },
+      "power_heat": { "name": "Тепловая мощность" },
+      "pressure_return": { "name": "Давление обратки" },
+      "pressure_supply": { "name": "Давление подачи" },
+      "pulse_input_1": { "name": "Импульсный вход 1" },
+      "pulse_input_1_count": { "name": "Счётчик импульсного входа 1" },
+      "pulse_input_2": { "name": "Импульсный вход 2" },
+      "pulse_input_3": { "name": "Импульсный вход 3" },
+      "pulse_input_4": { "name": "Импульсный вход 4" },
+      "reactive_energy_q1_tariff_1": { "name": "Реактивная энергия Q1 тариф 1" },
+      "reactive_energy_q1_tariff_2": { "name": "Реактивная энергия Q1 тариф 2" },
+      "reactive_energy_q1_tariff_3": { "name": "Реактивная энергия Q1 тариф 3" },
+      "reactive_energy_q1_tariff_4": { "name": "Реактивная энергия Q1 тариф 4" },
+      "reactive_energy_q1_total": { "name": "Суммарная реактивная энергия Q1" },
+      "reactive_energy_q2_reverse": { "name": "Обратная реактивная энергия Q2" },
+      "reactive_energy_q3_reverse": { "name": "Обратная реактивная энергия Q3" },
+      "reactive_energy_q4_tariff_1": { "name": "Реактивная энергия Q4 тариф 1" },
+      "reactive_energy_q4_tariff_2": { "name": "Реактивная энергия Q4 тариф 2" },
+      "reactive_energy_q4_tariff_3": { "name": "Реактивная энергия Q4 тариф 3" },
+      "reactive_energy_q4_tariff_4": { "name": "Реактивная энергия Q4 тариф 4" },
+      "reactive_energy_q4_total": { "name": "Суммарная реактивная энергия Q4" },
+      "reactive_power": { "name": "Реактивная мощность" },
+      "reactive_power_l1": { "name": "Реактивная мощность L1" },
+      "reactive_power_l2": { "name": "Реактивная мощность L2" },
+      "reactive_power_l3": { "name": "Реактивная мощность L3" },
+      "reactive_power_q1_total": { "name": "Суммарная реактивная мощность Q1" },
+      "reactive_power_q4_total": { "name": "Суммарная реактивная мощность Q4" },
+      "reed_switch": {
+        "name": "Геркон",
+        "state_attributes": {
+          "reed_state": {
+            "name": "Состояние геркона",
+            "state": {
+              "closed": "Замкнут",
+              "open": "Разомкнут"
+            }
+          },
+          "trigger_count": {
+            "name": "Количество срабатываний"
+          }
+        }
       },
-      "flow_rate": {
-        "name": "Текущий расход"
-      },
-      "flow_threshold_min": {
-        "name": "Нижний порог расхода"
-      },
-      "flow_threshold_max": {
-        "name": "Верхний порог расхода"
-      },
-      "power_heat": {
-        "name": "Тепловая мощность"
-      },
-      "energy_heat": {
-        "name": "Тепловая энергия"
-      },
-      "energy_cooling": {
-        "name": "Энергия охлаждения"
-      },
-      "operating_time": {
-        "name": "Время работы"
-      },
-      "pulse_input_1": {
-        "name": "Импульсный вход 1"
-      },
-      "pulse_input_2": {
-        "name": "Импульсный вход 2"
-      },
-      "pulse_input_3": {
-        "name": "Импульсный вход 3"
-      },
-      "pulse_input_4": {
-        "name": "Импульсный вход 4"
-      },
-      "pressure_supply": {
-        "name": "Давление подачи"
-      },
-      "pressure_return": {
-        "name": "Давление обратки"
-      },
-      "device_status": {
-        "name": "Статус устройства"
-      }
+      "temp_diff": { "name": "Разность температур" },
+      "temp_return": { "name": "Температура обратки" },
+      "temp_supply": { "name": "Температура подачи" },
+      "temperature": { "name": "Температура" },
+      "temperature_2": { "name": "Температура 2" },
+      "voltage": { "name": "Напряжение" },
+      "voltage_l1": { "name": "Напряжение L1" },
+      "voltage_l2": { "name": "Напряжение L2" },
+      "voltage_l3": { "name": "Напряжение L3" },
+      "volume": { "name": "Объём" },
+      "volume_cold": { "name": "Объём холодной воды" },
+      "volume_hot": { "name": "Объём горячей воды" },
+      "volume_lost": { "name": "Объём потерь" },
+      "volume_return": { "name": "Объём обратки" },
+      "volume_reverse": { "name": "Обратный объём" },
+      "volume_total": { "name": "Общий объём" }
     }
   },
   "exceptions": {

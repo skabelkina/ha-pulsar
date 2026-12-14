@@ -11,7 +11,7 @@ from homeassistant.helpers.device_registry import DeviceEntry
 
 from . import PulsarConfigEntry
 from .const import CONF_SERIAL_ID, CONF_SERIAL_PORT, DOMAIN
-from .coordinator import PulsarDataUpdateCoordinator
+from .coordinator import PulsarCoordinator
 
 TO_REDACT = {
     CONF_HOST,
@@ -23,9 +23,7 @@ TO_REDACT = {
 }
 
 
-def _coordinator_diagnostics(
-    coordinator: PulsarDataUpdateCoordinator,
-) -> dict[str, Any]:
+def _coordinator_diagnostics(coordinator: PulsarCoordinator) -> dict[str, Any]:
     """Serialize diagnostics for a single meter coordinator."""
     data: dict[str, Any] | None = None
     if coordinator.data is not None:
@@ -36,12 +34,14 @@ def _coordinator_diagnostics(
 
     return {
         "name": coordinator.subentry.title,
-        "type": coordinator.device.metadata.type_id.value,
-        "model": coordinator.device.metadata.model_name,
-        "serial_number": coordinator.device.serial_number,
+        "model": coordinator.spec.model.value,
+        "model_name": coordinator.spec.name,
+        "device_id": coordinator.device_id,
+        "serial_number": coordinator.client.serial_number,
         "sw_version": coordinator.sw_version,
         "hw_version": coordinator.hw_version,
         "last_update_success": coordinator.last_update_success,
+        "unsupported_keys": sorted(coordinator.client.unsupported_keys),
         "data": data,
     }
 

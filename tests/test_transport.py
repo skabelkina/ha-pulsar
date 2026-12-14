@@ -22,7 +22,6 @@ from custom_components.pulsar.transport import PulsarTransport
 def _make_mock_streams(chunks: list[bytes]) -> tuple[MagicMock, MagicMock]:
     reader = MagicMock(spec=asyncio.StreamReader)
     reader.at_eof.return_value = False
-    # First call is stale drain (raises TimeoutError), subsequent calls return chunks
     reader.read = AsyncMock(side_effect=[TimeoutError(), *chunks])
 
     writer = MagicMock(spec=asyncio.StreamWriter)
@@ -34,7 +33,7 @@ def _make_mock_streams(chunks: list[bytes]) -> tuple[MagicMock, MagicMock]:
     return reader, writer
 
 
-async def test_serial_transport_opens_via_serialx_and_sends() -> None:
+async def test_serial_transport_opens_via_serialx_with_byte_size_8() -> None:
     reader, writer = _make_mock_streams([b"\x12\x34\x56\x78\x01\x0a\x01\x00\xaa\xbb"])
     transport = PulsarTransport.from_config(
         {
@@ -67,7 +66,6 @@ async def test_serial_transport_opens_via_serialx_and_sends() -> None:
 
 
 async def test_tcp_transport_opens_and_handles_short_error_frame() -> None:
-    # 11-byte error frame (func=0x00, len=11) even though response_size=18
     error_frame = b"\x12\x34\x56\x78\x00\x0b\x04\x01\x00\xaa\xbb"
     reader, writer = _make_mock_streams([error_frame])
 
@@ -92,7 +90,13 @@ async def test_tcp_transport_opens_and_handles_short_error_frame() -> None:
         await transport.async_close()
 
 
-async def test_serial_open_error_raises_pulsar_connection_error() -> None:
+async def test_serial_and_tcp_errors_raise_pulsar_connection_error() -> None:
+    transport_no_port = PulsarTransport(
+        connection_type=CONNECTION_TYPE_SERIAL, serial_port=""
+    )
+    with pytest.raises(PulsarConnectionError):
+        await transport_no_port.async_test_connection()
+
     transport = PulsarTransport(
         connection_type=CONNECTION_TYPE_SERIAL,
         serial_port="/dev/nonexistent",
@@ -107,8 +111,6 @@ async def test_serial_open_error_raises_pulsar_connection_error() -> None:
     ):
         await transport.async_test_connection()
 
-
-async def test_tcp_missing_host_or_oserror_raises_connection_error() -> None:
     transport_no_host = PulsarTransport(connection_type=CONNECTION_TYPE_TCP, host="")
     with pytest.raises(PulsarConnectionError):
         await transport_no_host.async_test_connection()

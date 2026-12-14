@@ -1,6 +1,102 @@
 {
   "entity": {
     "sensor": {
+      "battery_operating_time": {
+        "default": "mdi:battery-clock-outline"
+      },
+      "channel_1": {
+        "default": "mdi:counter"
+      },
+      "channel_1_flow_rate": {
+        "default": "mdi:gauge"
+      },
+      "channel_2": {
+        "default": "mdi:counter"
+      },
+      "channel_2_flow_rate": {
+        "default": "mdi:gauge"
+      },
+      "channel_3": {
+        "default": "mdi:counter"
+      },
+      "channel_3_flow_rate": {
+        "default": "mdi:gauge"
+      },
+      "channel_4": {
+        "default": "mdi:counter"
+      },
+      "channel_4_flow_rate": {
+        "default": "mdi:gauge"
+      },
+      "channel_5": {
+        "default": "mdi:counter"
+      },
+      "channel_5_flow_rate": {
+        "default": "mdi:gauge"
+      },
+      "channel_6": {
+        "default": "mdi:counter"
+      },
+      "channel_6_flow_rate": {
+        "default": "mdi:gauge"
+      },
+      "channel_7": {
+        "default": "mdi:counter"
+      },
+      "channel_8": {
+        "default": "mdi:counter"
+      },
+      "channel_9": {
+        "default": "mdi:counter"
+      },
+      "channel_10": {
+        "default": "mdi:counter"
+      },
+      "channel_11": {
+        "default": "mdi:counter"
+      },
+      "channel_12": {
+        "default": "mdi:counter"
+      },
+      "channel_13": {
+        "default": "mdi:counter"
+      },
+      "channel_14": {
+        "default": "mdi:counter"
+      },
+      "channel_15": {
+        "default": "mdi:counter"
+      },
+      "channel_16": {
+        "default": "mdi:counter"
+      },
+      "channel_17": {
+        "default": "mdi:counter"
+      },
+      "channel_18": {
+        "default": "mdi:counter"
+      },
+      "channel_19": {
+        "default": "mdi:counter"
+      },
+      "channel_20": {
+        "default": "mdi:counter"
+      },
+      "channel_21": {
+        "default": "mdi:counter"
+      },
+      "channel_22": {
+        "default": "mdi:counter"
+      },
+      "channel_23": {
+        "default": "mdi:counter"
+      },
+      "channel_24": {
+        "default": "mdi:counter"
+      },
+      "compressibility_factor": {
+        "default": "mdi:alpha-k-circle-outline"
+      },
       "device_date_time": {
         "default": "mdi:clock-outline"
       },
@@ -10,16 +106,37 @@
       "error_flags": {
         "default": "mdi:alert-circle-outline"
       },
+      "error_operating_time": {
+        "default": "mdi:timer-alert-outline"
+      },
       "flow_threshold_max": {
         "default": "mdi:water-plus"
       },
       "flow_threshold_min": {
         "default": "mdi:water-minus"
       },
+      "normal_operating_time": {
+        "default": "mdi:timer-check-outline"
+      },
       "operating_time": {
         "default": "mdi:timer-outline"
       },
+      "phase_angle": {
+        "default": "mdi:angle-acute"
+      },
+      "phase_angle_l1": {
+        "default": "mdi:angle-acute"
+      },
+      "phase_angle_l2": {
+        "default": "mdi:angle-acute"
+      },
+      "phase_angle_l3": {
+        "default": "mdi:angle-acute"
+      },
       "pulse_input_1": {
+        "default": "mdi:counter"
+      },
+      "pulse_input_1_count": {
         "default": "mdi:counter"
       },
       "pulse_input_2": {
@@ -30,6 +147,9 @@
       },
       "pulse_input_4": {
         "default": "mdi:counter"
+      },
+      "reed_switch": {
+        "default": "mdi:magnet"
       }
     }
   }

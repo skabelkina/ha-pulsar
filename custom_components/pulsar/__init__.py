@@ -3,26 +3,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import timedelta
 import logging
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 
-from .const import (
-    CONF_SCAN_INTERVAL,
-    CONF_SERIAL_ID,
-    CONF_TYPE,
-    DEFAULT_SCAN_INTERVAL_SECONDS,
-    DOMAIN,
-    PLATFORMS,
-    SUBENTRY_TYPE_METER,
-)
-from .coordinator import PulsarDataUpdateCoordinator
-from .device_specs import get_device_metadata
-from .pulsardevice import PulsarDevice
+from .client import PulsarClient
+from .const import CONF_MODEL, CONF_SERIAL_ID, DOMAIN, PLATFORMS, SUBENTRY_TYPE_METER
+from .coordinator import PulsarCoordinator
+from .device_specs import async_get_model_name, get_meter_spec
 from .transport import PulsarTransport
 
 _LOGGER = logging.getLogger(__name__)
@@ -35,7 +27,7 @@ class PulsarRuntimeData:
     """Runtime data stored on a Pulsar config entry."""
 
     transport: PulsarTransport
-    coordinators: dict[str, PulsarDataUpdateCoordinator]
+    coordinators: dict[str, PulsarCoordinator]
 
 
 type PulsarConfigEntry = ConfigEntry[PulsarRuntimeData]
@@ -44,11 +36,7 @@ type PulsarConfigEntry = ConfigEntry[PulsarRuntimeData]
 async def async_setup_entry(hass: HomeAssistant, entry: PulsarConfigEntry) -> bool:
     """Set up Pulsar Meters from a config entry and its meter subentries."""
     transport = PulsarTransport.from_config(entry.data)
-    coordinators: dict[str, PulsarDataUpdateCoordinator] = {}
-
-    scan_interval = timedelta(
-        seconds=int(entry.data.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_SECONDS))
-    )
+    coordinators: dict[str, PulsarCoordinator] = {}
 
     meter_subentries = [
         sub
@@ -61,19 +49,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: PulsarConfigEntry) -> bo
 
     try:
         for subentry in meter_subentries:
-            metadata = get_device_metadata(subentry.data[CONF_TYPE])
-            device = PulsarDevice(
+            spec = get_meter_spec(subentry.data[CONF_MODEL])
+            model_name = await async_get_model_name(hass, spec.model)
+            client = PulsarClient(
                 transport=transport,
-                metadata=metadata,
-                name=subentry.title,
                 serial_number=int(subentry.data[CONF_SERIAL_ID]),
+                spec=spec,
+                name=subentry.title,
             )
-            coordinator = PulsarDataUpdateCoordinator(
+            coordinator = PulsarCoordinator(
                 hass=hass,
                 config_entry=entry,
                 subentry=subentry,
-                device=device,
-                scan_interval=scan_interval,
+                client=client,
+                model_name=model_name,
             )
             try:
                 await coordinator.async_config_entry_first_refresh()
@@ -81,9 +70,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: PulsarConfigEntry) -> bo
                 last_not_ready = err
                 _LOGGER.warning(
                     "%s meter '%s' (serial %d) is currently unreachable: %s",
-                    metadata.model_name,
+                    spec.name,
                     subentry.title,
-                    device.serial_number,
+                    client.serial_number,
                     err,
                 )
             else:
@@ -106,6 +95,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: PulsarConfigEntry) -> bo
         coordinators=coordinators,
     )
 
+    async def _async_stop(event: Event) -> None:
+        """Close the RS-485 transport cleanly on Home Assistant shutdown."""
+        del event
+        await transport.async_close()
+
+    entry.async_on_unload(
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_stop)
+    )
     entry.async_on_unload(entry.add_update_listener(async_update_listener))
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -124,3 +121,20 @@ async def async_unload_entry(hass: HomeAssistant, entry: PulsarConfigEntry) -> b
     if unload_ok:
         await entry.runtime_data.transport.async_close()
     return unload_ok
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant,
+    config_entry: PulsarConfigEntry,
+    device_entry: dr.DeviceEntry,
+) -> bool:
+    """Allow removing a device only when no active meter subentry owns it."""
+    del hass
+    active_identifiers = {
+        (DOMAIN, str(subentry.data[CONF_SERIAL_ID]))
+        for subentry in config_entry.subentries.values()
+        if subentry.subentry_type == SUBENTRY_TYPE_METER
+    }
+    return not any(
+        identifier in active_identifiers for identifier in device_entry.identifiers
+    )

@@ -1,276 +1,246 @@
-"""Unit tests for PulsarM protocol framing, parsing, and polling."""
+"""Unit tests for pure PulsarM wire protocol framing, CRC-16, BCD, and decoders."""
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
-import logging
+import datetime
 import math
 import struct
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from custom_components.pulsar.const import (
-    CONNECTION_TYPE_TCP,
     ERR_INVALID_CHANNEL_MASK,
     ERR_PARAMETER_MISSING,
     ERROR_RESPONSE_FUNC_CODE,
     FUNCTION_READ_CHANNELS,
     FUNCTION_READ_PARAMETERS,
-)
-from custom_components.pulsar.device_specs import (
-    WATER_TYPE_A_METADATA,
-    WATER_TYPE_C_METADATA,
-    parse_firmware_info,
+    FUNCTION_READ_SYSTEM_TIME,
 )
 from custom_components.pulsar.exceptions import (
     PulsarAddressError,
-    PulsarConnectionError,
     PulsarCRCError,
     PulsarDataError,
+    PulsarDeviceError,
     PulsarFrameError,
     PulsarProtocolError,
     PulsarRequestIdError,
 )
-from custom_components.pulsar.pulsardevice import PulsarDevice
-from custom_components.pulsar.transport import PulsarTransport
+from custom_components.pulsar.protocol import (
+    build_read_channels_payload,
+    build_read_parameter_payload,
+    build_request_frame,
+    calculate_crc16,
+    decode_bcd,
+    decode_datetime,
+    decode_legacy_firmware,
+    decode_modern_firmware,
+    decode_uint,
+    decode_value,
+    encode_bcd,
+    encode_uint,
+    expected_response_size,
+    is_unavailable_float,
+    parse_response_frame,
+)
 
 
-def _make_mock_transport() -> MagicMock:
-    transport = MagicMock(spec=PulsarTransport)
-    transport.async_send = AsyncMock()
+def test_bcd_and_uint_roundtrip_and_validation() -> None:
+    encoded = encode_bcd(87654321, 4, big_endian=True)
+    assert encoded == b"\x87\x65\x43\x21"
+    assert decode_bcd(encoded, 4, 0, big_endian=True) == 87654321
 
-    @asynccontextmanager
-    async def _session():
-        yield transport
+    encoded_le = encode_bcd(1234, 2, big_endian=False)
+    assert decode_bcd(encoded_le, 2, 0, big_endian=False) == 1234
 
-    transport.session = _session
-    return transport
+    with pytest.raises(PulsarDataError):
+        encode_bcd(-1)
 
+    with pytest.raises(PulsarDataError):
+        decode_bcd(b"\xab\x00", 2)
 
-def _build_response(
-    device: PulsarDevice,
-    addr: int,
-    func: int,
-    payload: bytes,
-    request_id: int,
-) -> bytes:
-    """Build a valid PulsarM response frame using device helpers."""
-    return device.prepare_request(payload, bytes([func]), addr, request_id)
+    with pytest.raises(PulsarDataError):
+        decode_bcd(b"\x12", 4)
 
+    raw_uint = encode_uint(0x01020304, 4, big_endian=False)
+    assert decode_uint(raw_uint, 4, 0, big_endian=False) == 0x01020304
+    assert build_read_channels_payload(0x1000) == b"\x00\x10\x00\x00"
+    assert build_read_parameter_payload(0x0170) == b"\x70\x01"
 
-def test_bcd_and_hex_roundtrip() -> None:
-    device = PulsarDevice(
-        _make_mock_transport(), WATER_TYPE_A_METADATA, "Test", 12345678
-    )
-    buf = bytearray(4)
-    device.write_bcd(12345678, buf, 4, 0, True)
-    assert buf == bytearray(b"\x12\x34\x56\x78")
-    assert device.read_bcd(buf, 4, 0, True) == 12345678
-
-    hex_buf = bytearray(4)
-    device.write_hex(0x01020304, hex_buf, 4, 0, False)
-    assert device.read_int_from_hex(hex_buf, 4, 0, False) == 0x01020304
+    with pytest.raises(PulsarDataError):
+        decode_uint(b"\x01", 4)
 
 
-def test_prepare_request_and_check_response_errors() -> None:
-    device = PulsarDevice(
-        _make_mock_transport(), WATER_TYPE_A_METADATA, "Test", 12345678
-    )
-    frame = device.prepare_request(b"\x01\x00\x00\x00", b"\x01", 12345678, 1)
-    assert device.check_response(frame, len(frame), 12345678, 1) is True
+def test_expected_response_size_dynamic_widths() -> None:
+    assert expected_response_size(FUNCTION_READ_CHANNELS, "uint16") == 2
+    assert expected_response_size(FUNCTION_READ_CHANNELS, "int16") == 2
+    assert expected_response_size(FUNCTION_READ_CHANNELS, "float32") == 4
+    assert expected_response_size(FUNCTION_READ_CHANNELS, "int32") == 4
+    assert expected_response_size(FUNCTION_READ_CHANNELS, "uint32") == 4
+    assert expected_response_size(FUNCTION_READ_CHANNELS, "float64") == 8
+    assert expected_response_size(FUNCTION_READ_SYSTEM_TIME, "datetime") == 6
+    assert expected_response_size(FUNCTION_READ_PARAMETERS, "uint16") == 8
+
+    with pytest.raises(PulsarDataError):
+        expected_response_size(FUNCTION_READ_CHANNELS, "string")
 
     with pytest.raises(PulsarProtocolError):
-        device.prepare_request(b"", b"\x01\x02", 12345678, 1)
+        expected_response_size(0xFF, "float32")
 
+
+def test_build_and_parse_response_frame_validation() -> None:
+    frame = build_request_frame(
+        12345678, FUNCTION_READ_CHANNELS, b"\x01\x00\x00\x00", 42
+    )
+    assert len(frame) == 14
+    assert (
+        parse_response_frame(
+            frame, 4, 12345678, 42, expected_function=FUNCTION_READ_CHANNELS
+        )
+        == b"\x01\x00\x00\x00"
+    )
+
+    with pytest.raises(PulsarProtocolError):
+        build_request_frame(12345678, 0x100, b"", 1)
+
+    with pytest.raises(PulsarProtocolError):
+        build_request_frame(12345678, 0x01, bytes(250), 1)
+
+    # Frame too short
     with pytest.raises(PulsarFrameError):
-        device.check_response(b"\x00\x01", 14, 12345678, 1)
+        parse_response_frame(b"\x01\x02", 4, 12345678, 42)
 
-    with pytest.raises(PulsarFrameError):
-        device.check_response(frame, len(frame) + 2, 12345678, 1)
-
-    # Corrupt length byte
+    # Declared length mismatch
     bad_len = bytearray(frame)
     bad_len[5] = 99
     with pytest.raises(PulsarFrameError):
-        device.check_response(bytes(bad_len), len(frame), 12345678, 1)
+        parse_response_frame(bytes(bad_len), 4, 12345678, 42)
 
-    # Corrupt CRC
+    # CRC mismatch
     bad_crc = bytearray(frame)
     bad_crc[-1] ^= 0xFF
     with pytest.raises(PulsarCRCError):
-        device.check_response(bytes(bad_crc), len(frame), 12345678, 1)
+        parse_response_frame(bytes(bad_crc), 4, 12345678, 42)
 
-    # Wrong address (recompute valid CRC)
-    wrong_addr = _build_response(device, 87654321, 1, b"\x01\x00\x00\x00", 1)
+    # Invalid BCD address with valid CRC
+    bad_bcd = bytearray(frame)
+    bad_bcd[0] = 0xFA
+    crc = calculate_crc16(bad_bcd, len(bad_bcd) - 2)
+    bad_bcd[-2:] = encode_uint(crc, 2)
     with pytest.raises(PulsarAddressError):
-        device.check_response(wrong_addr, len(wrong_addr), 12345678, 1)
+        parse_response_frame(bytes(bad_bcd), 4, 12345678, 42)
+
+    # Wrong address
+    wrong_addr = build_request_frame(
+        87654321, FUNCTION_READ_CHANNELS, b"\x01\x00\x00\x00", 42
+    )
+    with pytest.raises(PulsarAddressError):
+        parse_response_frame(wrong_addr, 4, 12345678, 42)
 
     # Wrong request ID
-    wrong_id = _build_response(device, 12345678, 1, b"\x01\x00\x00\x00", 2)
-    with pytest.raises(PulsarRequestIdError):
-        device.check_response(wrong_id, len(wrong_id), 12345678, 1)
-
-
-def test_parse_float_unavailable_and_signed_and_datetime() -> None:
-    device = PulsarDevice(
-        _make_mock_transport(), WATER_TYPE_C_METADATA, "Test", 12345678
+    wrong_id = build_request_frame(
+        12345678, FUNCTION_READ_CHANNELS, b"\x01\x00\x00\x00", 99
     )
-    spec = WATER_TYPE_C_METADATA.data_specs[0]
+    with pytest.raises(PulsarRequestIdError):
+        parse_response_frame(wrong_id, 4, 12345678, 42)
 
-    assert device._parse_response(struct.pack("<f", 12.5), "float32", spec) == 12.5
-    assert device._parse_response(struct.pack("<f", math.nan), "float32", spec) is None
-    assert device._parse_response(struct.pack("<f", math.inf), "float32", spec) is None
-    assert device._parse_response(struct.pack("<f", 999.0), "float32", spec) is None
-    assert device._parse_response(struct.pack("<f", -999.0), "float32", spec) is None
+    # Unexpected function code
+    with pytest.raises(PulsarFrameError):
+        parse_response_frame(
+            frame, 4, 12345678, 42, expected_function=FUNCTION_READ_PARAMETERS
+        )
 
-    assert device._convert_to_signed(0xFE, 8) == -2
-    assert device._convert_to_signed(0xFFFFFFFE, 32) == -2
+    # Unexpected payload size
+    with pytest.raises(PulsarFrameError):
+        parse_response_frame(frame, 8, 12345678, 42)
+
+
+def test_parse_error_response_frame() -> None:
+    err_frame = build_request_frame(
+        12345678, ERROR_RESPONSE_FUNC_CODE, bytes([ERR_INVALID_CHANNEL_MASK]), 7
+    )
+    with pytest.raises(PulsarDeviceError) as exc_info:
+        parse_response_frame(err_frame, 4, 12345678, 7)
+    assert exc_info.value.error_code == ERR_INVALID_CHANNEL_MASK
+    assert "Invalid channel mask" in str(exc_info.value)
+
+    unknown_err = build_request_frame(
+        12345678, ERROR_RESPONSE_FUNC_CODE, bytes([0xFE]), 8
+    )
+    with pytest.raises(PulsarDeviceError) as exc_info2:
+        parse_response_frame(unknown_err, 8, 12345678, 8)
+    assert exc_info2.value.error_code == 0xFE
+    assert "0xFE" in str(exc_info2.value)
+
+    param_err = build_request_frame(
+        12345678, ERROR_RESPONSE_FUNC_CODE, bytes([ERR_PARAMETER_MISSING]), 9
+    )
+    with pytest.raises(PulsarDeviceError) as exc_info3:
+        parse_response_frame(param_err, 8, 12345678, 9)
+    assert exc_info3.value.error_code == ERR_PARAMETER_MISSING
+
+
+def test_decode_value_all_types_and_unavailable_markers() -> None:
+    assert decode_value(b"\x2a\x00\x00\x00", "uint8") == 42
+    assert decode_value(struct.pack("<b", -12), "int8") == -12
+    assert decode_value(
+        struct.pack("<H", 2345), "uint16", scale_factor=0.01
+    ) == pytest.approx(23.45)
+    assert decode_value(struct.pack("<h", -185), "int16") == -185
+    assert decode_value(
+        struct.pack("<h", -988), "int16", scale_factor=0.001
+    ) == pytest.approx(-0.988)
+    assert decode_value(
+        struct.pack("<I", 456789), "uint32", scale_factor=0.01
+    ) == pytest.approx(4567.89)
+    assert decode_value(
+        struct.pack("<i", -5432), "int32", scale_factor=0.001
+    ) == pytest.approx(-5.432)
+    assert (
+        decode_value(struct.pack("<Q", 0x1122334455667788), "uint64")
+        == 0x1122334455667788
+    )
+    assert decode_value(struct.pack("<f", 12.5), "float32") == pytest.approx(12.5)
+    assert decode_value(struct.pack("<d", 12345.6789), "float64") == pytest.approx(
+        12345.6789
+    )
+    assert decode_value(b"HM1234\x00\x00", "string") == "HM1234"
+
+    # Unavailable float markers (NaN, Inf, ±999.0)
+    assert is_unavailable_float(math.nan)
+    assert is_unavailable_float(math.inf)
+    assert is_unavailable_float(999.0)
+    assert is_unavailable_float(-999.0)
+    assert not is_unavailable_float(998.0)
+
+    assert decode_value(struct.pack("<f", math.nan), "float32") is None
+    assert decode_value(struct.pack("<f", math.inf), "float32") is None
+    assert decode_value(struct.pack("<f", 999.0), "float32") is None
+    assert decode_value(struct.pack("<d", -999.0), "float64") is None
+
+    # Datetime decoding
+    dt = decode_value(bytes([26, 5, 10, 14, 30, 45]), "datetime", tzinfo=datetime.UTC)
+    assert dt == datetime.datetime(2026, 5, 10, 14, 30, 45, tzinfo=datetime.UTC)
+    assert decode_datetime(bytes([26, 0, 10, 14, 30, 45])) is None
 
     with pytest.raises(PulsarDataError):
-        device.read_float_from_hex(b"\x00\x00\x00", 3, 0, False)
-
-    dt = device._parse_datetime(bytes([26, 5, 10, 14, 30, 45]))
-    assert dt is not None
-    assert (dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second) == (
-        2026,
-        5,
-        10,
-        14,
-        30,
-        45,
-    )
-    assert dt.tzinfo is not None
-
-    # Invalid month (0) returns None cleanly
-    assert device._parse_datetime(bytes([26, 0, 10, 14, 30, 45])) is None
+        decode_datetime(b"\x1a\x05")
+    with pytest.raises(PulsarDataError):
+        decode_value(b"\x01", "int16")
+    with pytest.raises(PulsarDataError):
+        decode_value(b"\x01\x02", "float32")
+    with pytest.raises(PulsarDataError):
+        decode_value(b"\x01\x02", "complex128")
 
 
-def test_parse_firmware_info() -> None:
-    raw = (250 << 32) | (11 << 16) | 150
-    parsed = parse_firmware_info({"firmware_info": raw})
-    assert parsed == {"sw_version": 250, "hw_version": 11}
-    assert parse_firmware_info({}) == {}
+def test_decode_modern_and_legacy_firmware() -> None:
+    # Modern firmware payload: fw_num=60, hw=3, sw=8, rev=1, mod=11
+    modern_payload = struct.pack("<HHHBB", 60, 3, 8, 1, 11)
+    assert decode_modern_firmware(modern_payload) == ("060-03.008-01.11", "3")
 
+    legacy_payload = struct.pack("<H6x", 402)
+    assert decode_legacy_firmware(legacy_payload) == ("402", None)
 
-async def test_async_poll_success_and_error_frame_handling() -> None:
-    transport = _make_mock_transport()
-    device = PulsarDevice(transport, WATER_TYPE_A_METADATA, "Cold", 12345678)
-
-    # Water Type A has 5 specs: volume (int32), battery_voltage (uint16*0.001),
-    # temperature (int8), error_flags (uint16), device_date_time (6 bytes)
-    responses = [
-        _build_response(
-            device, 12345678, FUNCTION_READ_CHANNELS, struct.pack("<I", 5000), 1
-        ),
-        _build_response(
-            device, 12345678, FUNCTION_READ_PARAMETERS, struct.pack("<Q", 3600), 2
-        ),
-        # Simulate protocol error (parameter missing) for temperature
-        _build_response(
-            device,
-            12345678,
-            ERROR_RESPONSE_FUNC_CODE,
-            bytes([ERR_PARAMETER_MISSING]),
-            3,
-        ),
-        _build_response(
-            device, 12345678, FUNCTION_READ_PARAMETERS, struct.pack("<Q", 0), 4
-        ),
-        _build_response(device, 12345678, 0x04, bytes([26, 5, 1, 10, 20, 30]), 5),
-    ]
-    transport.async_send.side_effect = responses
-
-    data = await device.async_poll()
-    assert data["volume"] == 5000
-    assert data["battery_voltage"] == pytest.approx(3.6)
-    assert "temperature" not in data
-    assert data["error_flags"] == 0
-    assert data["device_date_time"].year == 2026
-
-
-async def test_async_poll_all_silent_raises_connection_error() -> None:
-    transport = _make_mock_transport()
-    transport.async_send.return_value = b""
-    device = PulsarDevice(transport, WATER_TYPE_A_METADATA, "Silent", 12345678)
-
-    with pytest.raises(PulsarConnectionError):
-        await device.async_poll()
-
-
-async def test_async_probe_succeeds_and_fails() -> None:
-    transport = _make_mock_transport()
-    device = PulsarDevice(transport, WATER_TYPE_A_METADATA, "Probe", 12345678)
-
-    fw_raw = (200 << 32) | (10 << 16) | 100
-    transport.async_send.return_value = _build_response(
-        device, 12345678, FUNCTION_READ_PARAMETERS, struct.pack("<Q", fw_raw), 1
-    )
-    props = await device.async_probe()
-    assert props["sw_version"] == 200
-    assert props["hw_version"] == 10
-
-    # When silent, probe raises PulsarConnectionError
-    transport.async_send.return_value = b""
-    with pytest.raises(PulsarConnectionError):
-        await device.async_probe()
-
-    # Check transport endpoint helper as well
-    real_transport = PulsarTransport(
-        connection_type=CONNECTION_TYPE_TCP, host="127.0.0.1", port=9601
-    )
-    assert real_transport.endpoint == "127.0.0.1:9601"
-
-
-async def test_async_poll_filters_keys_and_skips_empty() -> None:
-    transport = _make_mock_transport()
-    device = PulsarDevice(transport, WATER_TYPE_A_METADATA, "Cold", 12345678)
-
-    transport.async_send.side_effect = [
-        _build_response(
-            device, 12345678, FUNCTION_READ_CHANNELS, struct.pack("<I", 5000), 1
-        ),
-        _build_response(
-            device, 12345678, FUNCTION_READ_PARAMETERS, struct.pack("<Q", 0), 2
-        ),
-    ]
-
-    data = await device.async_poll(keys={"volume", "error_flags"})
-    assert data == {"volume": 5000, "error_flags": 0}
-    assert transport.async_send.await_count == 2
-
-    # Empty keys set returns immediately without touching transport
-    transport.async_send.reset_mock()
-    assert await device.async_poll(keys=set()) == {}
-    transport.async_send.assert_not_awaited()
-
-
-async def test_async_poll_warns_for_enabled_error_and_nan(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    transport = _make_mock_transport()
-    device = PulsarDevice(transport, WATER_TYPE_C_METADATA, "Meter", 12345678)
-
-    transport.async_send.side_effect = [
-        _build_response(
-            device,
-            12345678,
-            FUNCTION_READ_CHANNELS,
-            struct.pack("<f", math.nan),
-            1,
-        ),
-        _build_response(
-            device,
-            12345678,
-            ERROR_RESPONSE_FUNC_CODE,
-            bytes([ERR_INVALID_CHANNEL_MASK]),
-            2,
-        ),
-    ]
-
-    with caplog.at_level(logging.WARNING):
-        data = await device.async_poll(keys={"volume", "flow_rate"})
-
-    assert data == {}
-    assert "non-finite value" in caplog.text
-    assert "Invalid channel mask" in caplog.text
+    with pytest.raises(PulsarDataError):
+        decode_modern_firmware(b"\x00\x01")
+    with pytest.raises(PulsarDataError):
+        decode_legacy_firmware(b"\x01")

@@ -1,14 +1,29 @@
 {
   "selector": {
-    "device_type": {
+    "meter_model": {
       "options": {
-        "water_type_a": "Water Meter: Pulse Module",
-        "water_type_b": "Water Meter: Ultrasonic",
-        "water_type_c": "Water Meter: Electronic (Type 1)",
-        "water_type_d": "Water Meter: Electronic (Type 2)",
-        "water_type_e": "Water Meter: Two-Tariff",
-        "heat_type_a": "Heat Meter: Apartment",
-        "heat_type_b": "Heat Meter: Apartment (Legacy)"
+        "auto": "Auto-detect",
+        "water_meter": "Water Meter (Standard / Ultrasonic)",
+        "water_meter_electronic": "Water Meter (Electronic V2/V24)",
+        "water_meter_two_tariff": "Water Meter (Two-Tariff)",
+        "water_module": "Water Meter Module (V1 / Mini)",
+        "water_meter_m": "Water Meter Pulsar-M (Multi-Jet / v6)",
+        "water_meter_digital": "Water Meter RS-485 (Digital Output)",
+        "heat_meter": "Heat Meter (Apartment, Standard)",
+        "heat_meter_compact": "Heat Meter (Compact V3/V4 & Ultrasonic v2)",
+        "heat_meter_building": "Heat Meter (Building Ultrasonic V46)",
+        "gas_meter": "Gas Meter (Standard)",
+        "thermo_hygrometer": "Thermo-Hygrometer (V1)",
+        "pulse_counter_2ch": "Pulse Counter 2-Channel (V1/V7)",
+        "pulse_counter_3ch": "Pulse Counter 3-Channel (V1)",
+        "pulse_counter_6ch": "Pulse Counter 6-Channel (V1)",
+        "pulse_counter_16ch": "Pulse Counter 10/16-Channel (V1)",
+        "pulse_counter_legacy": "Pulse Counter Pulsar 2M–16M / GPRS",
+        "radio_receiver": "Radio Receiver Module (16РМ-М / 24РМ-М)",
+        "electric_1p1t": "Electricity Meter 1-Phase 1-Tariff (1Ф1Т)",
+        "electric_1p4t": "Electricity Meter 1-Phase 4-Tariff (1Ф4Т)",
+        "electric_1p4t_mf": "Electricity Meter 1-Phase 4-Tariff MF (1Ф4Т МФ)",
+        "electric_3p4t": "Electricity Meter 3-Phase 4-Tariff (3Ф4Т)"
       }
     }
   },
@@ -20,17 +35,17 @@
     "error": {
       "cannot_connect": "Failed to connect to the serial port, TCP gateway, or meter.",
       "invalid_host": "Enter a valid hostname or IP address.",
-      "invalid_name": "Meter name cannot be blank.",
       "invalid_serial_id": "Enter a valid meter serial number (1–99999999).",
-      "invalid_serial_port": "Enter a valid serial port path or URI (e.g. /dev/ttyUSB0 or esphome://...)."
+      "invalid_serial_port": "Enter a valid serial port path or URI (e.g. /dev/ttyUSB0 or esphome://...).",
+      "unsupported_device": "Detected device ID uses a non-PulsarM protocol (e.g. Modbus, M-Bus, or SPODES/DLMS). You may still pick a model manually if compatible."
     },
     "step": {
       "user": {
         "title": "Connection Type",
         "description": "Choose how your Pulsar meters are connected.",
         "menu_options": {
-          "serial": "Serial port",
-          "tcp": "TCP gateway"
+          "tcp": "TCP gateway",
+          "serial": "Serial port"
         }
       },
       "serial": {
@@ -38,13 +53,22 @@
         "description": "Select a detected serial port or enter a device path / serialx URI.",
         "data": {
           "serial_port": "Serial port",
-          "baudrate": "Baud rate",
-          "scan_interval": "Polling interval (seconds)"
+          "serial_id": "First meter serial number (address)"
         },
         "data_description": {
           "serial_port": "Device path (e.g. /dev/serial/by-id/... or /dev/ttyUSB0) or serialx URI (e.g. esphome://..., rfc2217://...).",
-          "baudrate": "Default is 9600.",
-          "scan_interval": "How often to poll meters (5–3600 seconds)."
+          "serial_id": "Serial number printed on the meter body (used as its RS-485 address; model will be detected automatically)."
+        },
+        "sections": {
+          "more_options": {
+            "name": "Advanced settings",
+            "data": {
+              "baudrate": "Baud rate"
+            },
+            "data_description": {
+              "baudrate": "Default is 9600 (19200 for RadioPulsar receiver modules)."
+            }
+          }
         }
       },
       "tcp": {
@@ -53,24 +77,19 @@
         "data": {
           "host": "Host",
           "port": "Port",
-          "scan_interval": "Polling interval (seconds)"
+          "serial_id": "First meter serial number (address)"
         },
         "data_description": {
           "host": "Hostname or IP address.",
           "port": "TCP port (typically 4001).",
-          "scan_interval": "How often to poll meters (5–3600 seconds)."
+          "serial_id": "Serial number printed on the meter body (used as its RS-485 address; model will be detected automatically)."
         }
       },
-      "meter": {
-        "title": "Add Meter",
-        "description": "Enter the parameters for the first Pulsar meter on this bus.",
+      "meter_model": {
+        "title": "Select Meter Model",
+        "description": "Could not automatically identify meter (serial {serial_id}, detected: {detected_info}). Choose the meter model manually.",
         "data": {
-          "name": "Name",
-          "type": "Meter type",
-          "serial_id": "Serial number (address)"
-        },
-        "data_description": {
-          "serial_id": "Meter serial number printed on the device (used as its RS-485 address)."
+          "model": "Meter model"
         }
       }
     }
@@ -89,21 +108,27 @@
       "error": {
         "address_already_configured": "A meter with this serial number is already configured on this bus.",
         "cannot_connect": "Failed to communicate with the meter.",
+        "detection_failed": "Could not auto-detect the meter model. Please select a model manually.",
         "invalid_name": "Meter name cannot be blank.",
         "invalid_serial_id": "Enter a valid meter serial number (1–99999999).",
-        "name_already_exists": "A meter with this name already exists on this bus."
+        "unsupported_device": "Detected device ID uses a non-PulsarM protocol (e.g. Modbus, M-Bus, or SPODES/DLMS). You may still pick a model manually if compatible."
       },
       "step": {
         "user": {
           "title": "Add Meter",
-          "description": "Enter the parameters for the Pulsar meter.",
+          "description": "Enter the serial number for the Pulsar meter. The meter model will be detected automatically.",
           "data": {
-            "name": "Name",
-            "type": "Meter type",
             "serial_id": "Serial number (address)"
           },
           "data_description": {
             "serial_id": "Meter serial number printed on the device (used as its RS-485 address)."
+          }
+        },
+        "meter_model": {
+          "title": "Select Meter Model",
+          "description": "Could not automatically identify meter (serial {serial_id}, detected: {detected_info}). Choose the meter model manually.",
+          "data": {
+            "model": "Meter model"
           }
         },
         "reconfigure": {
@@ -111,10 +136,11 @@
           "description": "Update the parameters for this Pulsar meter.",
           "data": {
             "name": "Name",
-            "type": "Meter type",
+            "model": "Meter model",
             "serial_id": "Serial number (address)"
           },
           "data_description": {
+            "model": "Choose Auto-detect to query the meter model again, or select a model manually.",
             "serial_id": "Meter serial number printed on the device (used as its RS-485 address)."
           }
         }
@@ -123,93 +149,248 @@
   },
   "entity": {
     "sensor": {
-      "volume": {
-        "name": "Volume"
-      },
-      "volume_total": {
-        "name": "Total volume"
-      },
-      "volume_cold": {
-        "name": "Cold water volume"
-      },
-      "volume_hot": {
-        "name": "Hot water volume"
-      },
-      "volume_reverse": {
-        "name": "Reverse volume"
-      },
-      "volume_supply": {
-        "name": "Supply volume"
-      },
-      "volume_return": {
-        "name": "Return volume"
-      },
-      "temperature": {
-        "name": "Temperature"
-      },
-      "temp_supply": {
-        "name": "Supply temperature"
-      },
-      "temp_return": {
-        "name": "Return temperature"
-      },
-      "temp_diff": {
-        "name": "Temperature difference"
-      },
-      "environment_temp": {
-        "name": "Environment temperature"
-      },
-      "battery_voltage": {
-        "name": "Battery voltage"
-      },
+      "active_power": { "name": "Active power" },
+      "active_power_l1": { "name": "Active power L1" },
+      "active_power_l2": { "name": "Active power L2" },
+      "active_power_l3": { "name": "Active power L3" },
+      "active_power_total": { "name": "Total active power" },
+      "apparent_power": { "name": "Apparent power" },
+      "apparent_power_l1": { "name": "Apparent power L1" },
+      "apparent_power_l2": { "name": "Apparent power L2" },
+      "apparent_power_l3": { "name": "Apparent power L3" },
+      "battery_operating_time": { "name": "Battery operating time" },
+      "battery_voltage": { "name": "Battery voltage" },
+      "channel_1": { "name": "Channel 1" },
+      "channel_1_flow_rate": { "name": "Channel 1 flow rate" },
+      "channel_2": { "name": "Channel 2" },
+      "channel_2_flow_rate": { "name": "Channel 2 flow rate" },
+      "channel_3": { "name": "Channel 3" },
+      "channel_3_flow_rate": { "name": "Channel 3 flow rate" },
+      "channel_4": { "name": "Channel 4" },
+      "channel_4_flow_rate": { "name": "Channel 4 flow rate" },
+      "channel_5": { "name": "Channel 5" },
+      "channel_5_flow_rate": { "name": "Channel 5 flow rate" },
+      "channel_6": { "name": "Channel 6" },
+      "channel_6_flow_rate": { "name": "Channel 6 flow rate" },
+      "channel_7": { "name": "Channel 7" },
+      "channel_8": { "name": "Channel 8" },
+      "channel_9": { "name": "Channel 9" },
+      "channel_10": { "name": "Channel 10" },
+      "channel_11": { "name": "Channel 11" },
+      "channel_12": { "name": "Channel 12" },
+      "channel_13": { "name": "Channel 13" },
+      "channel_14": { "name": "Channel 14" },
+      "channel_15": { "name": "Channel 15" },
+      "channel_16": { "name": "Channel 16" },
+      "channel_17": { "name": "Channel 17" },
+      "channel_18": { "name": "Channel 18" },
+      "channel_19": { "name": "Channel 19" },
+      "channel_20": { "name": "Channel 20" },
+      "channel_21": { "name": "Channel 21" },
+      "channel_22": { "name": "Channel 22" },
+      "channel_23": { "name": "Channel 23" },
+      "channel_24": { "name": "Channel 24" },
+      "compressibility_factor": { "name": "Compressibility factor" },
+      "current": { "name": "Current" },
+      "current_imbalance": { "name": "Current imbalance" },
+      "current_l1": { "name": "Current L1" },
+      "current_l2": { "name": "Current L2" },
+      "current_l3": { "name": "Current L3" },
+      "current_neutral": { "name": "Neutral current" },
+      "device_date_time": { "name": "Device clock" },
+      "device_status": { "name": "Device status" },
+      "device_temperature": { "name": "Device temperature" },
+      "energy_consumed_water": { "name": "Consumed water thermal energy" },
+      "energy_cooling": { "name": "Cooling energy" },
+      "energy_heat": { "name": "Heat energy" },
+      "energy_tariff_1": { "name": "Energy tariff 1" },
+      "energy_tariff_2": { "name": "Energy tariff 2" },
+      "energy_tariff_3": { "name": "Energy tariff 3" },
+      "energy_tariff_4": { "name": "Energy tariff 4" },
+      "energy_total": { "name": "Total energy" },
+      "energy_total_reverse": { "name": "Reverse total energy" },
       "error_flags": {
-        "name": "Error flags"
+        "name": "Error flags",
+        "state_attributes": {
+          "active_errors": {
+            "name": "Active errors",
+            "state": {
+              "afe_error": "AFE IC error",
+              "battery_low": "Battery low",
+              "case_open": "Case open",
+              "channel_1_filter_error": "Channel 1 pulse filter noise",
+              "channel_2_filter_error": "Channel 2 pulse filter noise",
+              "channel_3_filter_error": "Channel 3 pulse filter noise",
+              "channel_4_filter_error": "Channel 4 pulse filter noise",
+              "channel_5_filter_error": "Channel 5 pulse filter noise",
+              "channel_6_filter_error": "Channel 6 pulse filter noise",
+              "channel_7_filter_error": "Channel 7 pulse filter noise",
+              "channel_8_filter_error": "Channel 8 pulse filter noise",
+              "channel_9_filter_error": "Channel 9 pulse filter noise",
+              "channel_10_filter_error": "Channel 10 pulse filter noise",
+              "channel_11_filter_error": "Channel 11 pulse filter noise",
+              "channel_12_filter_error": "Channel 12 pulse filter noise",
+              "channel_13_filter_error": "Channel 13 pulse filter noise",
+              "channel_14_filter_error": "Channel 14 pulse filter noise",
+              "channel_15_filter_error": "Channel 15 pulse filter noise",
+              "channel_16_filter_error": "Channel 16 pulse filter noise",
+              "choke_1_error": "Choke 1 open/short",
+              "choke_2_error": "Choke 2 open/short",
+              "clock_error": "Clock error",
+              "eeprom_error": "EEPROM error",
+              "energy_balance_error": "Energy balance error",
+              "energy_direction_error": "Energy direction (wiring) error",
+              "flash_error": "FLASH memory error",
+              "flowmeter_2_high_flow": "Flowmeter 2 high flow",
+              "flowmeter_2_low_flow": "Flowmeter 2 low flow",
+              "flowmeter_3_high_flow": "Flowmeter 3 high flow",
+              "flowmeter_3_low_flow": "Flowmeter 3 low flow",
+              "flowmeter_error_1": "Flowmeter error 1 (choke 1 / low contrast / acoustic noise)",
+              "flowmeter_error_2": "Flowmeter error 2 (choke 2 / low Q-factor / low ultrasound)",
+              "flowmeter_error_3": "Flowmeter error 3 (high Q-factor / RF interference)",
+              "hardware_error": "Hardware fault",
+              "hf_crystal_error": "HF crystal fault",
+              "high_acoustic_noise": "High acoustic noise",
+              "high_flow": "High flow",
+              "high_pressure": "High pressure",
+              "high_q_factor": "High Q-factor (RF interference)",
+              "high_temperature": "High temperature",
+              "interface_error": "Interface error",
+              "invalid_medium": "Invalid measured medium",
+              "invalid_time": "Invalid device time",
+              "low_contrast": "Low contrast",
+              "low_flow": "Low flow",
+              "low_pressure": "Low pressure",
+              "low_q_factor": "Low Q-factor",
+              "low_temperature": "Low temperature",
+              "low_ultrasound_signal": "Low ultrasound signal",
+              "magnetic_tamper": "Magnetic field / tamper reed switch",
+              "mass_balance_error": "Mass balance error",
+              "measurement_controller_error": "Measurement controller IC error",
+              "measurement_error": "Measurement error",
+              "measurement_frontend_error": "Measurement frontend IC error",
+              "metal_detector_crc_error": "Metal detector CRC error",
+              "metal_detector_no_data": "Metal detector no data",
+              "metal_detector_wire_break": "Metal detector wire break",
+              "metal_detector_write_error": "Metal detector write error",
+              "negative_channel_value": "Negative channel value",
+              "next_tariff_schedule_error": "Next tariff schedule error",
+              "no_water": "No water in pipe",
+              "phase_sequence_error": "Phase sequence error",
+              "pressure_sensor_1_error": "Pressure sensor 1 fault",
+              "pressure_sensor_2_error": "Pressure sensor 2 fault",
+              "pressure_sensor_error": "Pressure sensor fault",
+              "ram_reset": "RAM / counters reset",
+              "relay_error": "Load relay switching error",
+              "return_thermometer_error": "Return thermometer fault",
+              "reverse_flow": "Reverse flow",
+              "rf_transceiver_error": "RF transceiver fault",
+              "rtc_crystal_error": "RTC crystal fault",
+              "software_error": "Software error",
+              "substitute_pressure": "Substitute pressure value active",
+              "substitute_temperature": "Substitute temperature value active",
+              "supply_thermometer_error": "Supply thermometer fault",
+              "tariff_block_error": "Tariff energy block error",
+              "tariff_fatal_error": "Fatal tariff energy error",
+              "temp_diff_direction_error": "Invalid temperature difference direction",
+              "temp_diff_low": "Temperature difference below threshold",
+              "terminal_cover_open": "Terminal cover open",
+              "thermometer_2_error": "Thermometer 2 fault",
+              "thermometer_error": "Thermometer fault",
+              "ultrasonic_ic_error": "Ultrasonic IC hardware fault"
+            }
+          },
+          "hex_value": {
+            "name": "Hex mask"
+          }
+        }
       },
-      "device_date_time": {
-        "name": "Device clock"
+      "error_operating_time": { "name": "Error operating time" },
+      "flow_rate": { "name": "Flow rate" },
+      "flow_threshold_max": { "name": "Maximum flow threshold" },
+      "flow_threshold_min": { "name": "Minimum flow threshold" },
+      "frequency": { "name": "Frequency" },
+      "gas_flow_rate": { "name": "Gas flow rate" },
+      "gas_flow_rate_uncorrected": { "name": "Uncorrected gas flow rate" },
+      "gas_pressure": { "name": "Gas pressure" },
+      "gas_pressure_2": { "name": "Gas pressure 2" },
+      "gas_volume": { "name": "Gas volume" },
+      "gas_volume_reverse": { "name": "Reverse gas volume" },
+      "gas_volume_reverse_uncorrected": { "name": "Uncorrected reverse gas volume" },
+      "gas_volume_uncorrected": { "name": "Uncorrected gas volume" },
+      "humidity": { "name": "Humidity" },
+      "mass_lost": { "name": "Lost mass" },
+      "mass_return": { "name": "Return mass" },
+      "mass_reverse": { "name": "Reverse mass" },
+      "mass_supply": { "name": "Supply mass" },
+      "normal_operating_time": { "name": "Normal operating time" },
+      "operating_time": { "name": "Operating time" },
+      "phase_angle": { "name": "Phase angle" },
+      "phase_angle_l1": { "name": "Phase angle L1" },
+      "phase_angle_l2": { "name": "Phase angle L2" },
+      "phase_angle_l3": { "name": "Phase angle L3" },
+      "power_factor": { "name": "Power factor" },
+      "power_factor_l1": { "name": "Power factor L1" },
+      "power_factor_l2": { "name": "Power factor L2" },
+      "power_factor_l3": { "name": "Power factor L3" },
+      "power_factor_total": { "name": "Total power factor" },
+      "power_heat": { "name": "Heat power" },
+      "pressure_return": { "name": "Return pressure" },
+      "pressure_supply": { "name": "Supply pressure" },
+      "pulse_input_1": { "name": "Pulse input 1" },
+      "pulse_input_1_count": { "name": "Pulse input 1 count" },
+      "pulse_input_2": { "name": "Pulse input 2" },
+      "pulse_input_3": { "name": "Pulse input 3" },
+      "pulse_input_4": { "name": "Pulse input 4" },
+      "reactive_energy_q1_tariff_1": { "name": "Reactive energy Q1 tariff 1" },
+      "reactive_energy_q1_tariff_2": { "name": "Reactive energy Q1 tariff 2" },
+      "reactive_energy_q1_tariff_3": { "name": "Reactive energy Q1 tariff 3" },
+      "reactive_energy_q1_tariff_4": { "name": "Reactive energy Q1 tariff 4" },
+      "reactive_energy_q1_total": { "name": "Total reactive energy Q1" },
+      "reactive_energy_q2_reverse": { "name": "Reverse reactive energy Q2" },
+      "reactive_energy_q3_reverse": { "name": "Reverse reactive energy Q3" },
+      "reactive_energy_q4_tariff_1": { "name": "Reactive energy Q4 tariff 1" },
+      "reactive_energy_q4_tariff_2": { "name": "Reactive energy Q4 tariff 2" },
+      "reactive_energy_q4_tariff_3": { "name": "Reactive energy Q4 tariff 3" },
+      "reactive_energy_q4_tariff_4": { "name": "Reactive energy Q4 tariff 4" },
+      "reactive_energy_q4_total": { "name": "Total reactive energy Q4" },
+      "reactive_power": { "name": "Reactive power" },
+      "reactive_power_l1": { "name": "Reactive power L1" },
+      "reactive_power_l2": { "name": "Reactive power L2" },
+      "reactive_power_l3": { "name": "Reactive power L3" },
+      "reactive_power_q1_total": { "name": "Total reactive power Q1" },
+      "reactive_power_q4_total": { "name": "Total reactive power Q4" },
+      "reed_switch": {
+        "name": "Reed switch",
+        "state_attributes": {
+          "reed_state": {
+            "name": "Reed switch state",
+            "state": {
+              "closed": "Closed",
+              "open": "Open"
+            }
+          },
+          "trigger_count": {
+            "name": "Trigger count"
+          }
+        }
       },
-      "flow_rate": {
-        "name": "Flow rate"
-      },
-      "flow_threshold_min": {
-        "name": "Minimum flow threshold"
-      },
-      "flow_threshold_max": {
-        "name": "Maximum flow threshold"
-      },
-      "power_heat": {
-        "name": "Heat power"
-      },
-      "energy_heat": {
-        "name": "Heat energy"
-      },
-      "energy_cooling": {
-        "name": "Cooling energy"
-      },
-      "operating_time": {
-        "name": "Operating time"
-      },
-      "pulse_input_1": {
-        "name": "Pulse input 1"
-      },
-      "pulse_input_2": {
-        "name": "Pulse input 2"
-      },
-      "pulse_input_3": {
-        "name": "Pulse input 3"
-      },
-      "pulse_input_4": {
-        "name": "Pulse input 4"
-      },
-      "pressure_supply": {
-        "name": "Supply pressure"
-      },
-      "pressure_return": {
-        "name": "Return pressure"
-      },
-      "device_status": {
-        "name": "Device status"
-      }
+      "temp_diff": { "name": "Temperature difference" },
+      "temp_return": { "name": "Return temperature" },
+      "temp_supply": { "name": "Supply temperature" },
+      "temperature": { "name": "Temperature" },
+      "temperature_2": { "name": "Temperature 2" },
+      "voltage": { "name": "Voltage" },
+      "voltage_l1": { "name": "Voltage L1" },
+      "voltage_l2": { "name": "Voltage L2" },
+      "voltage_l3": { "name": "Voltage L3" },
+      "volume": { "name": "Volume" },
+      "volume_cold": { "name": "Cold water volume" },
+      "volume_hot": { "name": "Hot water volume" },
+      "volume_lost": { "name": "Lost volume" },
+      "volume_return": { "name": "Return volume" },
+      "volume_reverse": { "name": "Reverse volume" },
+      "volume_total": { "name": "Total volume" }
     }
   },
   "exceptions": {
